@@ -188,7 +188,7 @@ def create_backend(
         num_threads: Inference threads, 0 = auto (default: settings.num_threads).
         cache_dir: OpenVINO compiled-model cache dir (default: <models_dir>/.cache/openvino).
     """
-    from .config import settings
+    from ..config import settings
 
     preferred = (preferred or settings.inference_backend).lower()
     if preferred not in VALID_BACKENDS:

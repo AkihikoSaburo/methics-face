@@ -13,14 +13,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CONFIG_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "models_config.json"
-)
-DEFAULT_MODELS_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "models"
-)
+# Project root = three levels up from src/inference/model_manager.py
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG_PATH = str(PROJECT_ROOT / "models_config.json")
+DEFAULT_MODELS_DIR = str(PROJECT_ROOT / "models")
 DEFAULT_HF_REPO = "AkihikoSaburo/methics"
 
 

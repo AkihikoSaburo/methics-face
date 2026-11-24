@@ -1,17 +1,21 @@
 """
-Face Detection (SCRFD) & Face Recognition (ArcFace) Package.
+methics-face core package.
+Face Detection (SCRFD) & Face Recognition (ArcFace), runtime-agnostic.
+
+Re-exports the public API so callers can keep using `from src import ...`.
 """
 
 from .config import settings, Settings
-from .scrfd_detector import SCRFDDetector
-from .aligner import FaceAligner
-from .recognizer import FaceRecognizer, ArcFaceRecognizer
-from .pipeline import FacePipeline, get_pipeline
-from .model_manager import ModelManager, get_model_manager
-from .utils import (
-    ARCFACE_DST_112,
-    nms,
+from .inference import (
+    ModelManager,
+    get_model_manager,
+    SCRFDDetector,
+    FaceRecognizer,
+    ArcFaceRecognizer,
+    create_backend,
 )
+from .face import ARCFACE_DST_112, nms, FaceAligner
+from .face.pipeline import FacePipeline, get_pipeline, get_loaded_pipeline
 
 __all__ = [
     "settings",
@@ -22,8 +26,10 @@ __all__ = [
     "ArcFaceRecognizer",
     "FacePipeline",
     "get_pipeline",
+    "get_loaded_pipeline",
     "ModelManager",
     "get_model_manager",
+    "create_backend",
     "ARCFACE_DST_112",
     "nms",
 ]

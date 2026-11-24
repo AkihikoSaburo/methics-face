@@ -10,13 +10,14 @@ from typing import List, Tuple, Optional
 import cv2
 import numpy as np
 
-from .utils import nms
-from .inference_backend import InferenceBackend, create_backend
+from ...face.geometry import nms
+from ..backend import InferenceBackend, create_backend
+from .base import Detector
 
 logger = logging.getLogger(__name__)
 
 
-class SCRFDDetector:
+class SCRFDDetector(Detector):
     """
     ONNX Inference Engine for InsightFace SCRFD face detection models.
 

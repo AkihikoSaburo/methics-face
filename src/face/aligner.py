@@ -6,7 +6,7 @@ from typing import Tuple, Optional
 import cv2
 import numpy as np
 
-from .utils import ARCFACE_DST_112
+from .geometry import ARCFACE_DST_112
 
 
 class FaceAligner:

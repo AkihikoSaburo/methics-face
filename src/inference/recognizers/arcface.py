@@ -8,11 +8,12 @@ import logging
 from typing import List, Optional, Tuple
 import cv2
 import numpy as np
-from .inference_backend import InferenceBackend, create_backend
+from ..backend import InferenceBackend, create_backend
+from .base import Recognizer
 
 logger = logging.getLogger(__name__)
 
-class FaceRecognizer:
+class FaceRecognizer(Recognizer):
     """
     ONNX Feature Extractor for Face Recognition models.
     Default configuration conforms to ArcFace / InsightFace conventions

@@ -150,7 +150,7 @@ def main() -> None:
     print(f"{'=' * 60}\n")
 
     uvicorn.run(
-        "api:app",
+        "app.main:app",
         host=args.host,
         port=args.port,
         reload=args.reload,

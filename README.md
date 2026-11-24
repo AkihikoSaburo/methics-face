@@ -35,18 +35,26 @@ FaceRecognition/
 │   │   └── scrfd_10g.onnx
 │   └── face_recognition/
 │       └── arcface_r50_fp16.onnx
-├── src/
-│   ├── __init__.py             # Re-export API package
+├── app/                        # Lapisan HTTP (FastAPI)
+│   ├── main.py                 # App, lifespan (load model), CORS, mount router
+│   ├── deps.py                 # Auth Bearer token, akses pipeline, decode/encode gambar
+│   ├── schemas.py              # Pydantic request/response
+│   └── routers/                # system (/health), models, embed, register
+├── src/                        # Logika inti (tanpa FastAPI)
+│   ├── __init__.py             # Re-export API package (`from src import ...`)
 │   ├── config.py               # Pengaturan konfigurasi & environment variable
-│   ├── model_manager.py        # Hugging Face Hub downloader, caching & model catalog
-│   ├── inference_backend.py    # Runtime: OpenVINO (utama) → ONNX Runtime (fallback)
-│   ├── scrfd_detector.py       # SCRFDDetector inference dengan 5 landmarks
-│   ├── aligner.py              # FaceAligner canonical ArcFace 112x112 (5-pts similarity transform)
-│   ├── recognizer.py           # FaceRecognizer (ArcFace 512-d L2 normalized embedding)
-│   ├── pipeline.py             # FacePipeline orchestrator & singleton
-│   └── utils.py                # Reference landmarks, NMS utils
+│   ├── inference/
+│   │   ├── backend.py          # Runtime: OpenVINO (utama) → ONNX Runtime (fallback)
+│   │   ├── model_manager.py    # Hugging Face Hub downloader, caching & model catalog
+│   │   ├── detectors/          # base.py (interface Detector) + scrfd.py (SCRFD, 5 landmarks)
+│   │   └── recognizers/        # base.py (interface Recognizer) + arcface.py (512-d L2 normalized)
+│   └── face/
+│       ├── geometry.py         # Reference landmarks ArcFace, NMS, letterbox
+│       ├── aligner.py          # FaceAligner canonical 112x112 (5-pts similarity transform)
+│       └── pipeline.py         # FacePipeline orchestrator & singleton
+├── tests/                      # Script/tes
+├── docs/                       # Dokumentasi tambahan
 ├── main.py                     # CLI entrypoint — API launcher & model management
-├── api.py                      # FastAPI REST API service
 ├── Dockerfile                  # Multi-stage production container build
 ├── docker-compose.yml          # Container orchestration config
 ├── requirements.txt            # Daftar library yang dibutuhkan
@@ -103,7 +111,7 @@ python main.py --host 127.0.0.1 --port 9000
 python main.py --reload
 
 # Atau langsung via uvicorn
-uvicorn api:app --host 0.0.0.0 --port 8000 --reload
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Dokumentasi interaktif Swagger UI tersedia di: `http://localhost:8000/docs` (klik tombol **Authorize** untuk memasukkan Bearer token).

@@ -8,11 +8,15 @@ import threading
 from typing import List, Dict, Any, Optional
 import numpy as np
 
-from .scrfd_detector import SCRFDDetector
 from .aligner import FaceAligner
-from .recognizer import FaceRecognizer, ArcFaceRecognizer
-from .config import settings
-from .model_manager import get_model_manager
+from ..config import settings
+from ..inference import (
+    Detector,
+    Recognizer,
+    get_detector_class,
+    get_model_manager,
+    get_recognizer_class,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +50,9 @@ class FacePipeline:
         self.iou_threshold = iou_threshold if iou_threshold is not None else det_cfg.get("iou_threshold", settings.iou_threshold)
         input_size = int(det_cfg.get("input_size", 640))
 
-        logger.info(f"Initializing SCRFD Face Detector from: {self.det_model_path}")
-        self.detector = SCRFDDetector(
+        det_cls = get_detector_class(det_cfg.get("architecture", "scrfd"))
+        logger.info(f"Initializing {det_cls.__name__} from: {self.det_model_path}")
+        self.detector: Detector = det_cls(
             self.det_model_path,
             input_size=input_size,
             conf_threshold=self.conf_threshold,
@@ -72,8 +77,9 @@ class FacePipeline:
         logger.info(f"Initializing Face Aligner (target size: {self.rec_input_size})")
         self.aligner = FaceAligner(output_size=self.rec_input_size)
 
-        logger.info(f"Initializing Face Recognizer ({self.rec_input_size}, norm={self.norm_type}) from: {self.rec_model_path}")
-        self.recognizer = FaceRecognizer(
+        rec_cls = get_recognizer_class(rec_cfg.get("architecture", "insightface"))
+        logger.info(f"Initializing {rec_cls.__name__} ({self.rec_input_size}, norm={self.norm_type}) from: {self.rec_model_path}")
+        self.recognizer: Recognizer = rec_cls(
             self.rec_model_path,
             input_size=self.rec_input_size,
             norm_type=self.norm_type
@@ -157,4 +163,9 @@ def get_pipeline(
                 conf_threshold=conf_threshold,
                 iou_threshold=iou_threshold,
             )
+    return _pipeline_instance
+
+
+def get_loaded_pipeline() -> Optional[FacePipeline]:
+    """Return the current pipeline singleton without creating one (None if not loaded yet)."""
     return _pipeline_instance
