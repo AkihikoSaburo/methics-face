@@ -155,6 +155,7 @@ class HealthResponse(BaseModel):
     model_loaded: bool
     det_model: str
     rec_model: str
+    runtime: Optional[Dict[str, str]] = None  # e.g. {"face_detection": "openvino:CPU", ...}; null while initializing
 
 
 class DownloadModelRequest(BaseModel):
@@ -224,6 +225,7 @@ async def health_check():
         model_loaded=is_ready,
         det_model=det_m,
         rec_model=rec_m,
+        runtime=pipeline.runtime if pipeline else None,
     )
 
 

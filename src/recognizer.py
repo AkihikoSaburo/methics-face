@@ -1,5 +1,5 @@
 """
-Face Recognition feature extractor module using ONNX Runtime.
+Face Recognition feature extractor module (OpenVINO primary, ONNX Runtime fallback).
 Supports InsightFace (ArcFace, CosFace, MobileFaceNet) and customizable architectures.
 """
 
@@ -8,7 +8,7 @@ import logging
 from typing import List, Optional, Tuple
 import cv2
 import numpy as np
-import onnxruntime as ort
+from .inference_backend import InferenceBackend, create_backend
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,6 @@ class FaceRecognizer:
         model_path: str,
         input_size: Tuple[int, int] = (112, 112),
         norm_type: str = "insightface",
-        providers: Optional[List[str]] = None
     ):
         if not os.path.exists(model_path):
             raise FileNotFoundError(f"Recognizer model file not found: {model_path}")
@@ -33,26 +32,12 @@ class FaceRecognizer:
         self.input_size = tuple(input_size)
         self.norm_type = norm_type
 
-        # 1. Buat Session Options untuk optimasi CPU
-        sess_options = ort.SessionOptions()
-        sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        sess_options.intra_op_num_threads = 6  # Sesuaikan dengan jumlah vCPU Anda
-        sess_options.inter_op_num_threads = 1
-        sess_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-
-        if providers is None:
-            available = ort.get_available_providers()
-            providers = (
-                ['CUDAExecutionProvider', 'CPUExecutionProvider']
-                if 'CUDAExecutionProvider' in available
-                else ['CPUExecutionProvider']
-            )
-
         logger.info(f"Loading Face Recognizer ({self.input_size}, norm={self.norm_type}) from {model_path}")
-        
-        # 2. Inisialisasi session dengan menyertakan sess_options
-        self.session = ort.InferenceSession(model_path, sess_options=sess_options, providers=providers)
-        self.input_name = self.session.get_inputs()[0].name
+
+        # OpenVINO first, ONNX Runtime fallback (see inference_backend.py)
+        h, w = self.input_size
+        self.backend: InferenceBackend = create_backend(model_path, input_shape=(1, 3, h, w))
+        self.input_name = self.backend.input_name
 
     def preprocess(self, aligned_bgr: np.ndarray) -> np.ndarray:
         """
@@ -91,7 +76,7 @@ class FaceRecognizer:
         Extract L2-normalized embedding vector from aligned face.
         """
         blob = self.preprocess(aligned_bgr)
-        raw_emb = self.session.run(None, {self.input_name: blob})[0].flatten()
+        raw_emb = self.backend.run(blob)[0].flatten()
 
         # L2 Normalization
         l2_norm = np.linalg.norm(raw_emb)

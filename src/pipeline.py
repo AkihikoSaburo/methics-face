@@ -79,6 +79,14 @@ class FacePipeline:
             norm_type=self.norm_type
         )
 
+    @property
+    def runtime(self) -> Dict[str, str]:
+        """Active inference runtime per model, e.g. {'face_detection': 'openvino:CPU', ...}."""
+        return {
+            "face_detection": self.detector.backend.describe(),
+            "face_recognition": self.recognizer.backend.describe(),
+        }
+
     def process_image(
         self,
         img_bgr: np.ndarray,

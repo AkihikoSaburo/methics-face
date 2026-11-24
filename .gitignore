@@ -32,4 +32,9 @@ debug_*.py
 # Models cache (ONNX weights downloaded on-demand from Hugging Face)
 models/*.onnx
 models/**/*.onnx
+models/.cache/
 !models/**/.gitkeep
+
+.antigravityignore
+.agents/
+docs/

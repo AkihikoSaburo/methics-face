@@ -1,7 +1,8 @@
-# Core dependencies for YOLO Face Detection & ArcFace Recognition Pipeline
+# Core dependencies for SCRFD Face Detection & ArcFace Recognition Pipeline
 numpy
 opencv-python
-onnxruntime
+openvino  
+onnxruntime          
 huggingface_hub
 
 # FastAPI server
@@ -10,6 +11,6 @@ uvicorn[standard]
 python-multipart
 
 # Optional GPU support:
-# Jika memiliki GPU NVIDIA dan CUDA toolkit yang sesuai:
+# If using GPU Nvidia and CUDA toolkit:
 # pip uninstall onnxruntime
 # pip install onnxruntime-gpu

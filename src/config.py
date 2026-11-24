@@ -69,6 +69,11 @@ class Settings:
         "REC_MODEL_PATH", "face_recognition/arcface_r50_fp16.onnx"
     )
 
+    # Inference Runtime (OpenVINO primary, ONNX Runtime fallback)
+    inference_backend: str = os.getenv("INFERENCE_BACKEND", "auto").lower()  # auto | openvino | onnxruntime
+    ov_device: str = os.getenv("OV_DEVICE", "CPU")
+    num_threads: int = int(os.getenv("NUM_THREADS", "0"))  # 0 = auto (all available cores)
+
     # Detection & Matching Thresholds
     conf_threshold: float = float(os.getenv("CONF_THRESHOLD", "0.50"))
     iou_threshold: float = float(os.getenv("IOU_THRESHOLD", "0.40"))

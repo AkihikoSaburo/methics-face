@@ -1,5 +1,5 @@
 """
-SCRFD Face Detector module using ONNX Runtime.
+SCRFD Face Detector module (OpenVINO primary, ONNX Runtime fallback).
 Decodes multi-stride (8, 16, 32) anchor-free outputs with 5-point landmarks.
 Compatible with InsightFace SCRFD models (e.g. SCRFD_10G_KPS, det_10g).
 """
@@ -9,9 +9,9 @@ import logging
 from typing import List, Tuple, Optional
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 from .utils import nms
+from .inference_backend import InferenceBackend, create_backend
 
 logger = logging.getLogger(__name__)
 
@@ -37,47 +37,22 @@ class SCRFDDetector:
         input_size: int = 640,
         conf_threshold: float = 0.5,
         iou_threshold: float = 0.4,
-        providers: Optional[List[str]] = None
     ):
         if not os.path.exists(model_path):
             raise FileNotFoundError(f"SCRFD model file not found: {model_path}")
-
-        # 1. Buat Session Options untuk optimasi CPU
-        sess_options = ort.SessionOptions()
-        
-        # Atur tingkat optimasi grafik (ALL mengaktifkan semua fusi operator seperti Conv+Relu)
-        sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        
-        # Batasi jumlah thread agar pas dengan kapasitas 2 vCPU Anda
-        sess_options.intra_op_num_threads = 6  # Memparalelkan operasi dalam 1 node (misal perkalian matriks)
-        sess_options.inter_op_num_threads = 1  # Menjalankan node independen secara paralel
-        
-        # Opsional: Matikan execution mode paralel jika core CPU sedikit agar overhead minimal
-        sess_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-
-        if providers is None:
-            available = ort.get_available_providers()
-            providers = (
-                ['CUDAExecutionProvider', 'CPUExecutionProvider']
-                if 'CUDAExecutionProvider' in available
-                else ['CPUExecutionProvider']
-            )
-
-        logger.info(f"Loading SCRFD Face Detector with providers: {providers}")
-        
-        # 2. Masukkan sess_options ke InferenceSession
-        self.session = ort.InferenceSession(model_path, sess_options=sess_options, providers=providers)
 
         self.input_size = input_size
         self.conf_threshold = conf_threshold
         self.iou_threshold = iou_threshold
 
-        logger.info(f"Loading SCRFD Face Detector with providers: {providers}")
-        self.session = ort.InferenceSession(model_path, providers=providers)
-        self.input_name = self.session.get_inputs()[0].name
+        # OpenVINO first, ONNX Runtime fallback (see inference_backend.py)
+        self.backend: InferenceBackend = create_backend(
+            model_path, input_shape=(1, 3, input_size, input_size)
+        )
+        self.input_name = self.backend.input_name
 
         # Detect whether this SCRFD model outputs landmarks
-        num_outputs = len(self.session.get_outputs())
+        num_outputs = self.backend.num_outputs
         self.has_landmarks = (num_outputs >= 9)
         logger.info(f"SCRFD model loaded: {num_outputs} outputs, landmarks={'yes' if self.has_landmarks else 'no'}")
 
@@ -177,7 +152,7 @@ class SCRFDDetector:
         blob, ratio, (pad_w, pad_h) = self._preprocess(img_bgr)
 
         # 2. Inference
-        outputs = self.session.run(None, {self.input_name: blob})
+        outputs = self.backend.run(blob)
 
         # 3. Decode outputs across strides
         all_boxes: List[np.ndarray] = []

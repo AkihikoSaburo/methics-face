@@ -1,6 +1,6 @@
 # Face Detection (SCRFD) & Face Recognition (ArcFace) Pipeline
 
-Pipeline pengenalan wajah lengkap berbasis Python dan ONNX Runtime yang terintegrasi dengan **Hugging Face Hub** ([AkihikoSaburo/methics](https://huggingface.co/AkihikoSaburo/methics)):
+Pipeline pengenalan wajah lengkap berbasis Python dan OpenVINO (dengan fallback ONNX Runtime) yang terintegrasi dengan **Hugging Face Hub** ([AkihikoSaburo/methics](https://huggingface.co/AkihikoSaburo/methics)):
 1. **Face Detection**: `scrfd_2.5g_bnkps.onnx` (default, SCRFD 2.5GF ringan dengan 5-point facial landmarks) & `scrfd_10g.onnx` / `scrfd_10g_bnkps.onnx`.
 2. **Face Alignment**: Melakukan transformasi kesamaan (similarity transformation via Umeyama/affine) 5-point landmarks ke ruang koordinat kanonikal ArcFace `(112, 112)`.
 3. **Face Recognition**: `arcface_r50_fp16.onnx` (ResNet-50 ArcFace) untuk menghasilkan feature embedding 512 dimensi ter-normalisasi L2.
@@ -39,7 +39,8 @@ FaceRecognition/
 │   ├── __init__.py             # Re-export API package
 │   ├── config.py               # Pengaturan konfigurasi & environment variable
 │   ├── model_manager.py        # Hugging Face Hub downloader, caching & model catalog
-│   ├── scrfd_detector.py       # SCRFDDetector ONNX inference dengan 5 landmarks
+│   ├── inference_backend.py    # Runtime: OpenVINO (utama) → ONNX Runtime (fallback)
+│   ├── scrfd_detector.py       # SCRFDDetector inference dengan 5 landmarks
 │   ├── aligner.py              # FaceAligner canonical ArcFace 112x112 (5-pts similarity transform)
 │   ├── recognizer.py           # FaceRecognizer (ArcFace 512-d L2 normalized embedding)
 │   ├── pipeline.py             # FacePipeline orchestrator & singleton
@@ -116,6 +117,24 @@ Dokumentasi interaktif Swagger UI tersedia di: `http://localhost:8000/docs` (kli
 | `/models/switch` | POST | Bearer Token | Mengganti model deteksi atau recognizer yang sedang aktif di RAM secara instan |
 | `/embed` | POST | Bearer Token | Ekstraksi embedding 512-d wajah utama (untuk absensi) |
 | `/register` | POST | Bearer Token | Pendaftaran wajah mahasiswa (enrollment 1–6 foto pose berbeda) & ekstraksi template embedding |
+
+---
+
+### Runtime Inferensi (OpenVINO → ONNX Runtime)
+
+Model `.onnx` dibaca langsung oleh **OpenVINO** (tanpa konversi ke IR). Jika OpenVINO tidak terpasang atau gagal memuat model, service otomatis **fallback ke ONNX Runtime** dan mencatat peringatan di log.
+
+| Env | Default | Keterangan |
+|---|---|---|
+| `INFERENCE_BACKEND` | `auto` | `auto` (OpenVINO → fallback ORT), `openvino` (wajib OpenVINO), `onnxruntime` |
+| `OV_DEVICE` | `CPU` | Device OpenVINO (`CPU`, `GPU`, `AUTO`) |
+| `NUM_THREADS` | `0` | Thread inferensi; `0` = otomatis. Di VPS sebaiknya = jumlah vCPU |
+
+Hasil compile OpenVINO di-cache di `models/.cache/openvino/` sehingga startup berikutnya lebih cepat. Runtime yang aktif terlihat di `/health`:
+
+```json
+"runtime": {"face_detection": "openvino:CPU", "face_recognition": "openvino:CPU"}
+```
 
 ---
 
