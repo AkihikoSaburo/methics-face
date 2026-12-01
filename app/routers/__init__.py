@@ -1,5 +1,5 @@
 """API routers, grouped by feature."""
 
-from . import embed, models, register, system
+from . import identify, models, register, system
 
-__all__ = ["embed", "models", "register", "system"]
+__all__ = ["identify", "models", "register", "system"]

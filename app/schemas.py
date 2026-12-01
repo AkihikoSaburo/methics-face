@@ -1,13 +1,34 @@
 """Pydantic request/response schemas for all endpoints."""
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 
-class EmbedResponse(BaseModel):
-    embedding: List[float]
-    confidence: float
+class IdentifyCandidate(BaseModel):
+    """A NIM considered by /identify (no vectors are exposed)."""
+    nim: str
+    similarity: Optional[float] = Field(
+        None, description="Best cosine similarity; null for a twin not among the nearest hits"
+    )
+
+
+class IdentifyResponse(BaseModel):
+    """Result of /identify."""
+    status: Literal["match", "twin", "ambiguous", "no_match"]
+    nim: Optional[str] = Field(None, description="match/twin: identified NIM; otherwise null")
+    similarity: Optional[float] = Field(
+        None, description="Best similarity found (also for no_match, useful for calibration)"
+    )
+    candidates: List[IdentifyCandidate] = Field(
+        default_factory=list,
+        description="twin: whole twin group; ambiguous: NIMs with close scores; otherwise []",
+    )
+    needs_secondary_verification: bool = Field(
+        False, description="true for twin (verify e.g. via QR in the methics app)"
+    )
+    confidence: Optional[float] = Field(None, description="Detector confidence of the primary face")
+    model_id: Optional[str] = Field(None, description="Recognizer used")
     processing_time_ms: float
 
 
@@ -33,30 +54,52 @@ class SwitchModelRequest(BaseModel):
 
 
 
-class TemplateEmbedding(BaseModel):
-    """Embedding (and optional aligned crop) for a single registration photo."""
-    embedding: List[float] = Field(
-        ..., description="512-dim L2-normalized face vector"
-    )
-    confidence: float = Field(
-        ..., description="Detection confidence of the chosen face"
-    )
-    aligned_face_b64: Optional[str] = Field(
-        None, description="Base64 JPEG of the aligned face crop (if requested)"
-    )
+class SimilarSubject(BaseModel):
+    """Another enrolled NIM whose face is similar (no vectors are exposed)."""
+    nim: str
+    similarity: float
 
 
-class RegisterResponse(BaseModel):
-    """Response returned after uploading 1-6 registration photos."""
-    student_id: str = Field(
-        ..., description="Unique identifier of the student"
+class ImageIssueOut(BaseModel):
+    """Why one uploaded image was rejected."""
+    index: int = Field(..., description="1-based position of the image in the upload")
+    filename: Optional[str] = None
+    reason: Literal["no_face", "ambiguous_face", "low_quality", "inconsistent_identity"]
+    detail: str
+
+
+class VideoStatsOut(BaseModel):
+    """Frame counts of a video enrollment."""
+    frames_sampled: int
+    frames_with_face: int
+    frames_ambiguous: int = Field(..., description="Frames skipped: several equally prominent faces")
+    frames_low_quality: int = Field(..., description="Frames skipped: too small, blurry or extreme pose")
+    frames_candidate: int = Field(..., description="Frames that passed detection + quality")
+    frames_embedded: int = Field(..., description="Frames the recognizer ran on")
+    frames_rejected_identity: int = Field(..., description="Embedded frames not matching the dominant person")
+    frames_used: int = Field(..., description="Embeddings stored")
+    stopped_early: bool = Field(..., description="Stopped because no face appeared at the start")
+
+
+class EnrollmentResponse(BaseModel):
+    """Result of /register (video) and /register-image. Embeddings stay in the service DB."""
+    status: Literal["registered", "possible_duplicate", "failed"]
+    nim: str
+    model_id: str = Field(..., description="Recognizer the embeddings belong to")
+    reason: Optional[str] = Field(
+        None,
+        description=(
+            "failed: no_face | ambiguous_face | low_quality | inconsistent_identity | "
+            "twin_not_found; possible_duplicate: possible_duplicate"
+        ),
     )
-    num_templates: int = Field(
-        ..., description="Number of templates successfully extracted"
+    detail: Optional[str] = None
+    num_embeddings: int = Field(0, description="Embeddings stored (status=registered)")
+    similar_subjects: List[SimilarSubject] = Field(
+        default_factory=list, description="Similar NIMs (status=possible_duplicate)"
     )
-    templates: List[TemplateEmbedding] = Field(
-        ..., description="One entry per uploaded image (max 6)"
+    image_issues: List[ImageIssueOut] = Field(
+        default_factory=list, description="Rejected images (/register-image, status=failed)"
     )
-    processing_time_ms: float = Field(
-        ..., description="Total time taken for all images"
-    )
+    video: Optional[VideoStatsOut] = Field(None, description="Frame counts (/register only)")
+    processing_time_ms: float

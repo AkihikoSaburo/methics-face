@@ -24,6 +24,20 @@ services:
       - CONF_THRESHOLD=${CONF_THRESHOLD:-0.50}
       - IOU_THRESHOLD=${IOU_THRESHOLD:-0.40}
       - SIM_THRESHOLD=${SIM_THRESHOLD:-0.45}
+      # Database (host selalu service "db"; DATABASE_URL opsional menimpa semuanya)
+      - DATABASE_URL=${DATABASE_URL:-}
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=${POSTGRES_DB:-methics_face}
+      - POSTGRES_USER=${POSTGRES_USER:-methics_face}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib diisi di .env}
+      - POSTGRES_SSLMODE=${POSTGRES_SSLMODE:-disable}
+      - DB_POOL_MIN_SIZE=${DB_POOL_MIN_SIZE:-1}
+      - DB_POOL_MAX_SIZE=${DB_POOL_MAX_SIZE:-5}
+      - DB_CONNECT_TIMEOUT=${DB_CONNECT_TIMEOUT:-5}
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -31,3 +45,25 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: face-recognition-db
+    # Port sengaja TIDAK dipublish. Hanya bisa diakses face-api lewat network compose.
+    # Untuk tes lokal: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-methics_face}
+      - POSTGRES_USER=${POSTGRES_USER:-methics_face}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib diisi di .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  pgdata:

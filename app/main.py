@@ -6,8 +6,9 @@ Integrated with Hugging Face Hub for real-time model cataloging & on-demand down
 Designed as a microservice backend for an attendance system.
 
 Endpoints:
-  POST /embed            — Extract 512-d face embedding from an image
-  POST /register         — Register a student with up to 6 face templates (enrollment)
+  POST /identify         — Identify the student in an attendance photo (1:N, returns NIM + status)
+  POST /register         — Enroll a NIM from a short video into the service DB
+  POST /register-image   — Enroll a NIM from 1-6 photos into the service DB (fail-fast)
   GET  /models           — List available models from Hugging Face Hub and local status
   POST /models/download  — Download a model from Hugging Face Hub
   POST /models/switch    — Dynamically switch active detection / recognition models
@@ -22,9 +23,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from src import get_pipeline, settings
+from src.db import close_pool, init_pool
 
 from . import deps
-from .routers import embed, models, register, system
+from .routers import identify, models, register, system
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +58,12 @@ async def lifespan(app: FastAPI):
         logger.exception("Failed to load models during startup")
         raise exc
 
+    # Fail fast if the database is unreachable (restart policy / depends_on handle retries).
+    init_pool()
+
     yield
     logger.info("Shutting down Face Recognition API...")
+    close_pool()
 
 
 # ---------------------------------------------------------------------------
@@ -87,5 +93,5 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 app.include_router(system.router)
 app.include_router(models.router)
-app.include_router(embed.router)
+app.include_router(identify.router)
 app.include_router(register.router)

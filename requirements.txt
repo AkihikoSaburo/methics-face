@@ -10,6 +10,11 @@ fastapi
 uvicorn[standard]
 python-multipart
 
+# Database (PostgreSQL + pgvector, raw SQL via psycopg v3)
+psycopg[binary]
+psycopg-pool
+pgvector
+
 # Optional GPU support:
 # If using GPU Nvidia and CUDA toolkit:
 # pip uninstall onnxruntime

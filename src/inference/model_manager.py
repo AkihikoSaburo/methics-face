@@ -173,9 +173,16 @@ class ModelManager:
             'scrfd_10g.onnx' -> 'face_detection/scrfd_10g.onnx'
             'face_detection/SCRFD_10G.onnx' -> 'face_detection/scrfd_10g.onnx'
         """
-        # If absolute or existing path, leave as-is
+        # A file path inside models_dir maps back to its repo id
+        # (e.g. '/opt/x/models/face_recognition/a.onnx' -> 'face_recognition/a.onnx'),
+        # so the models_config.json lookup works for paths returned by ensure_model().
+        # Paths outside models_dir are left as-is.
         if os.path.isabs(model_identifier) or os.path.exists(model_identifier):
-            return model_identifier
+            try:
+                rel = Path(model_identifier).resolve().relative_to(self.models_dir.resolve())
+                return rel.as_posix()
+            except ValueError:
+                return model_identifier
 
         # Ensure .onnx extension
         clean_id = model_identifier
@@ -275,6 +282,9 @@ class ModelManager:
         configured = self.config_data.get("models", {}).get(rel_path)
         if configured:
             return configured
+        logger.warning(
+            f"Model '{rel_path}' has no entry in {self.config_path}; using built-in fallback profile."
+        )
 
         # Fallback profile for detection models (SCRFD)
         is_det = "face_detection" in rel_path or "scrfd" in rel_path.lower() or "det" in rel_path.lower()

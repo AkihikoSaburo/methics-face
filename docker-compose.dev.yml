@@ -1,0 +1,7 @@
+# Override khusus development lokal. JANGAN dipakai di VPS.
+# Pakai: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db
+# Lalu di .env lokal: POSTGRES_HOST=localhost (untuk uvicorn yang jalan di laptop).
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"

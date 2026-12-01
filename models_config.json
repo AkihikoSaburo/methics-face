@@ -44,6 +44,19 @@
       "embedding_dim": 512,
       "sim_threshold": 0.45,
       "description": "Standard 512-d ArcFace recognition model with ResNet-50 backbone."
+    },
+    "face_recognition/arcface_webface42m.onnx": {
+      "name": "ArcFace WebFace42M + MS1MV2",
+      "category": "face_recognition",
+      "architecture": "insightface",
+      "input_size": [
+        112,
+        112
+      ],
+      "norm_type": "insightface",
+      "embedding_dim": 512,
+      "sim_threshold": 0.45,
+      "description": "512-d ArcFace recognition model trained on WebFace42M + MS1MV2. Higher accuracy, heavier than R50. sim_threshold is provisional until calibrated."
     }
   }
 }

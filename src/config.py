@@ -79,10 +79,45 @@ class Settings:
     iou_threshold: float = float(os.getenv("IOU_THRESHOLD", "0.40"))
     sim_threshold: float = float(os.getenv("SIM_THRESHOLD", "0.45"))
 
+    # Primary-face selection (src/face/selector.py)
+    primary_size_weight: float = float(os.getenv("PRIMARY_SIZE_WEIGHT", "0.6"))  # rest = centrality
+    primary_ambiguity_margin: float = float(os.getenv("PRIMARY_AMBIGUITY_MARGIN", "0.10"))
+    primary_ambiguity_size_ratio: float = float(os.getenv("PRIMARY_AMBIGUITY_SIZE_RATIO", "0.80"))
+
+    # Enrollment (src/enrollment/, src/face/quality.py) — values still need calibration
+    identify_top_k: int = int(os.getenv("IDENTIFY_TOP_K", "20"))
+    identify_margin: float = float(os.getenv("IDENTIFY_MARGIN", "0.05"))
+    duplicate_threshold: float = float(os.getenv("DUPLICATE_THRESHOLD", "0.50"))
+    enroll_consistency_threshold: float = float(os.getenv("ENROLL_CONSISTENCY_THRESHOLD", "0.35"))
+    min_face_size: float = float(os.getenv("MIN_FACE_SIZE", "80"))
+    blur_threshold: float = float(os.getenv("BLUR_THRESHOLD", "60"))
+    enroll_max_yaw: float = float(os.getenv("ENROLL_MAX_YAW", "45"))
+    enroll_max_pitch: float = float(os.getenv("ENROLL_MAX_PITCH", "35"))
+    enroll_min_embeddings: int = int(os.getenv("ENROLL_MIN_EMBEDDINGS", "3"))
+    enroll_max_embeddings: int = int(os.getenv("ENROLL_MAX_EMBEDDINGS", "8"))
+
+    # Video enrollment (POST /register)
+    video_max_mb: float = float(os.getenv("VIDEO_MAX_MB", "50"))
+    video_max_seconds: float = float(os.getenv("VIDEO_MAX_SECONDS", "20"))
+    video_sample_fps: float = float(os.getenv("VIDEO_SAMPLE_FPS", "5"))
+    video_no_face_grace_seconds: float = float(os.getenv("VIDEO_NO_FACE_GRACE_SECONDS", "2"))
+
     # Server Settings
     api_host: str = os.getenv("API_HOST", "0.0.0.0")
     api_port: int = int(os.getenv("API_PORT", "8000"))
     log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
+
+    # Database (PostgreSQL + pgvector). DATABASE_URL, if set, overrides POSTGRES_*.
+    database_url: Optional[str] = os.getenv("DATABASE_URL") or None
+    postgres_host: str = os.getenv("POSTGRES_HOST", "localhost")
+    postgres_port: int = int(os.getenv("POSTGRES_PORT", "5432"))
+    postgres_db: str = os.getenv("POSTGRES_DB", "methics_face")
+    postgres_user: str = os.getenv("POSTGRES_USER", "methics_face")
+    postgres_password: str = os.getenv("POSTGRES_PASSWORD", "")
+    postgres_sslmode: str = os.getenv("POSTGRES_SSLMODE", "disable")
+    db_pool_min_size: int = int(os.getenv("DB_POOL_MIN_SIZE", "1"))
+    db_pool_max_size: int = int(os.getenv("DB_POOL_MAX_SIZE", "5"))
+    db_connect_timeout: int = int(os.getenv("DB_CONNECT_TIMEOUT", "5"))
 
     # Security
     api_token: Optional[str] = os.getenv("API_TOKEN")

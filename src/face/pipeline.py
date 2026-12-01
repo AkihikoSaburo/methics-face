@@ -5,10 +5,12 @@ Uses SCRFD face detector (with 5-point landmarks) and ArcFace recognizer.
 
 import logging
 import threading
-from typing import List, Dict, Any, Optional
+from dataclasses import dataclass
+from typing import List, Dict, Any, Optional, Tuple
 import numpy as np
 
 from .aligner import FaceAligner
+from .selector import PrimaryFaceSelection, SelectionStatus, select_primary_face
 from ..config import settings
 from ..inference import (
     Detector,
@@ -19,6 +21,27 @@ from ..inference import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class PrimaryFaceResult:
+    """Result of FacePipeline.process_primary_face()."""
+
+    status: SelectionStatus                  # "ok" | "no_face" | "ambiguous"
+    selection: PrimaryFaceSelection
+    face: Optional[Dict[str, Any]] = None    # same shape as a process_image() entry, only when "ok"
+
+    @property
+    def num_faces(self) -> int:
+        """Number of faces the detector found."""
+        return len(self.selection.candidates)
+
+
+def _landmark_at(landmarks: Optional[np.ndarray], i: int) -> Optional[np.ndarray]:
+    """Landmarks of face i, or None when the detector gave none."""
+    if landmarks is None or len(landmarks) <= i:
+        return None
+    return landmarks[i]
 
 
 class FacePipeline:
@@ -44,7 +67,8 @@ class FacePipeline:
         # Resolve detection model (priority: param -> env settings -> models_config.json default)
         det_id = det_model_path or settings.det_model_path or model_mgr.get_default_model("face_detection")
         self.det_model_path = model_mgr.ensure_model(det_id, category="face_detection")
-        det_cfg = model_mgr.get_model_config(self.det_model_path, category="face_detection")
+        self.det_model_id = model_mgr.resolve_model_id(self.det_model_path, category="face_detection")
+        det_cfg = model_mgr.get_model_config(self.det_model_id, category="face_detection")
 
         self.conf_threshold = conf_threshold if conf_threshold is not None else det_cfg.get("conf_threshold", settings.conf_threshold)
         self.iou_threshold = iou_threshold if iou_threshold is not None else det_cfg.get("iou_threshold", settings.iou_threshold)
@@ -62,7 +86,10 @@ class FacePipeline:
         # Resolve recognition model (priority: param -> env settings -> models_config.json default)
         rec_id = rec_model_path or settings.rec_model_path or model_mgr.get_default_model("face_recognition")
         self.rec_model_path = model_mgr.ensure_model(rec_id, category="face_recognition")
-        rec_cfg = model_mgr.get_model_config(self.rec_model_path, category="face_recognition")
+        #: Stable recognizer id (e.g. 'face_recognition/arcface_r50_fp16.onnx'), stored as
+        #: face_embedding.model_id so embeddings of different recognizers never mix.
+        self.rec_model_id = model_mgr.resolve_model_id(self.rec_model_path, category="face_recognition")
+        rec_cfg = model_mgr.get_model_config(self.rec_model_id, category="face_recognition")
 
         raw_size = rec_cfg.get("input_size", (settings.aligned_face_size, settings.aligned_face_size))
         if isinstance(raw_size, list):
@@ -73,6 +100,8 @@ class FacePipeline:
             self.rec_input_size = tuple(raw_size)
 
         self.norm_type = rec_cfg.get("norm_type", "insightface")
+        #: Cosine similarity needed for a match with this recognizer (/identify).
+        self.sim_threshold = float(rec_cfg.get("sim_threshold", settings.sim_threshold))
 
         logger.info(f"Initializing Face Aligner (target size: {self.rec_input_size})")
         self.aligner = FaceAligner(output_size=self.rec_input_size)
@@ -106,34 +135,96 @@ class FacePipeline:
         into ArcFace 112x112 canonical coordinate space.
         Falls back to bbox-based alignment if landmarks are unavailable.
         """
-        boxes, scores, landmarks = self.detector.detect(
+        boxes, scores, landmarks = self.detect(img_bgr, conf_threshold, iou_threshold)
+        # No detections -> empty loop -> recognizer is never called.
+        return [
+            self.embed_face(img_bgr, box, score, _landmark_at(landmarks, i))
+            for i, (box, score) in enumerate(zip(boxes, scores))
+        ]
+
+    def detect(
+        self,
+        img_bgr: np.ndarray,
+        conf_threshold: Optional[float] = None,
+        iou_threshold: Optional[float] = None
+    ) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
+        """Run the detector only (no recognizer): boxes (N,4), scores (N,), landmarks (N,5,2) or None."""
+        return self.detector.detect(
             img_bgr,
             conf_threshold=conf_threshold,
             iou_threshold=iou_threshold
         )
 
-        results = []
+    def embed_face(
+        self,
+        img_bgr: np.ndarray,
+        box: np.ndarray,
+        score: float,
+        landmarks: Optional[np.ndarray] = None
+    ) -> Dict[str, Any]:
+        """Align one detected face (landmarks preferred, bbox fallback) and extract its embedding."""
+        aligned_face = self.align_face(img_bgr, box, landmarks)
+        embedding = self.embed_aligned(aligned_face)
 
-        for i, (box, score) in enumerate(zip(boxes, scores)):
-            # Prefer landmark-based alignment, fallback to bbox
-            lmk = landmarks[i] if landmarks is not None and len(landmarks) > i else None
-            aligned_face = self.aligner.align(img_bgr, bbox=box, landmarks=lmk)
-            embedding = self.recognizer.extract_embedding(aligned_face)
+        entry: Dict[str, Any] = {
+            "bbox": np.asarray(box).tolist(),
+            "confidence": float(score),
+            "aligned_face": aligned_face,
+            "embedding": embedding
+        }
+        if landmarks is not None:
+            entry["landmarks"] = np.asarray(landmarks).tolist()
+        return entry
 
-            result_entry: Dict[str, Any] = {
-                "bbox": box.tolist(),
-                "confidence": float(score),
-                "aligned_face": aligned_face,
-                "embedding": embedding
-            }
-            if lmk is not None:
-                result_entry["landmarks"] = lmk.tolist()
+    def align_face(
+        self,
+        img_bgr: np.ndarray,
+        box: np.ndarray,
+        landmarks: Optional[np.ndarray] = None
+    ) -> np.ndarray:
+        """Crop + align one face to the recognizer input size (cheap, no model)."""
+        return self.aligner.align(img_bgr, bbox=box, landmarks=landmarks)
 
-            results.append(result_entry)
+    def embed_aligned(self, aligned_face: np.ndarray) -> np.ndarray:
+        """Run the recognizer on an already aligned face crop (L2-normalized embedding)."""
+        return self.recognizer.extract_embedding(aligned_face)
 
-        return results
+    def select_primary(
+        self,
+        img_bgr: np.ndarray,
+        boxes: np.ndarray,
+        scores: np.ndarray
+    ) -> PrimaryFaceSelection:
+        """Pick the primary face among detections using the configured selection weights."""
+        return select_primary_face(
+            boxes,
+            scores,
+            img_bgr.shape,
+            size_weight=settings.primary_size_weight,
+            ambiguity_margin=settings.primary_ambiguity_margin,
+            ambiguity_size_ratio=settings.primary_ambiguity_size_ratio,
+        )
 
+    def process_primary_face(
+        self,
+        img_bgr: np.ndarray,
+        conf_threshold: Optional[float] = None,
+        iou_threshold: Optional[float] = None
+    ) -> PrimaryFaceResult:
+        """
+        Detect all faces, choose the primary one, and embed ONLY that face.
 
+        The recognizer runs only when status is "ok"; "no_face" and
+        "ambiguous" return without calling it.
+        """
+        boxes, scores, landmarks = self.detect(img_bgr, conf_threshold, iou_threshold)
+        selection = self.select_primary(img_bgr, boxes, scores)
+        if selection.status != "ok":
+            return PrimaryFaceResult(status=selection.status, selection=selection)
+
+        i = selection.index
+        face = self.embed_face(img_bgr, boxes[i], scores[i], _landmark_at(landmarks, i))
+        return PrimaryFaceResult(status="ok", selection=selection, face=face)
 
 
 # ============================================================================
