@@ -1,5 +1,6 @@
 """Pydantic request/response schemas for all endpoints."""
 
+from datetime import datetime
 from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -39,6 +40,38 @@ class HealthResponse(BaseModel):
     det_model: str
     rec_model: str
     runtime: Optional[Dict[str, str]] = None  # e.g. {"face_detection": "openvino:CPU", ...}; null while initializing
+    database: Literal["ok", "unreachable"] = Field(
+        ..., description="Whether PostgreSQL answers a trivial query"
+    )
+
+
+class SubjectResponse(BaseModel):
+    """An enrolled NIM (metadata only, embedding vectors are never exposed)."""
+    nim: str
+    twin_nims: List[str] = Field(
+        default_factory=list, description="Other NIMs in the same twin group"
+    )
+    embeddings: Dict[str, int] = Field(
+        default_factory=dict, description="Number of stored embeddings per recognizer model_id"
+    )
+    active_model_id: Optional[str] = Field(
+        None, description="Recognizer currently used by /identify (null while initializing)"
+    )
+    enrolled_for_active_model: bool = Field(
+        ..., description="false => /identify cannot find this NIM until it is re-enrolled"
+    )
+    enrolled_at: datetime
+    updated_at: datetime
+
+
+class DeleteSubjectResponse(BaseModel):
+    """Result of DELETE /subjects/{nim}."""
+    nim: str
+    deleted: bool = True
+    twin_group_dissolved: List[str] = Field(
+        default_factory=list,
+        description="Former twin(s) left alone in their group, which is now dissolved",
+    )
 
 
 class DownloadModelRequest(BaseModel):

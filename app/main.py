@@ -9,6 +9,8 @@ Endpoints:
   POST /identify         — Identify the student in an attendance photo (1:N, returns NIM + status)
   POST /register         — Enroll a NIM from a short video into the service DB
   POST /register-image   — Enroll a NIM from 1-6 photos into the service DB (fail-fast)
+  GET  /subjects/{nim}   — Enrollment info of a NIM (twins, embedding count per model)
+  DELETE /subjects/{nim} — Delete a NIM and its embeddings
   GET  /models           — List available models from Hugging Face Hub and local status
   POST /models/download  — Download a model from Hugging Face Hub
   POST /models/switch    — Dynamically switch active detection / recognition models
@@ -26,7 +28,7 @@ from src import get_pipeline, settings
 from src.db import close_pool, init_pool
 
 from . import deps
-from .routers import identify, models, register, system
+from .routers import identify, models, register, subjects, system
 
 logger = logging.getLogger(__name__)
 
@@ -95,3 +97,4 @@ app.include_router(system.router)
 app.include_router(models.router)
 app.include_router(identify.router)
 app.include_router(register.router)
+app.include_router(subjects.router)

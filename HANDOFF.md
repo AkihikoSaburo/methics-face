@@ -2,14 +2,14 @@
 
 Catatan serah-terima untuk sesi berikutnya. Baca ini + `.agents/rules/project.md` sebelum mulai.
 
-> Terakhir diperbarui: 30 November 2026 (akhir sesi). Langkah 1–4 selesai; berikutnya **langkah 5** (Bagian 4).
+> Terakhir diperbarui: 2 Desember 2026. Langkah 1–6 selesai; berikutnya **benchmark akurasi R50 vs R100** (Bagian 4, langkah 7).
 
 ## 0. Mulai dari sini (sesi berikutnya)
 
-1. **Cek commit:** langkah 4 (`/identify`) + dokumen (`docs/web-service.md`, `docs/konfirmasi.md`, `docs/penjelasan.md`, HANDOFF) **belum di-commit** saat sesi ditutup; user yang commit sendiri. Jalankan `git status` dulu.
+1. **Cek commit:** langkah 5–6 (subjects, `/health.database`, docs) dikerjakan 2 Des 2026; user yang commit sendiri. Jalankan `git status` dulu. **History git sudah ditulis ulang:** langkah 1–4 sekarang satu commit `f75534d` ("add postgresql database support"); hash lama di dokumen ini (`775e24f`, `cda67da`, `37be2c9`, `c287962`, `3c3c461`) sudah tidak ada.
 2. **⚠️ Produksi membalas 502** (`https://api.algorithmics.web.id/health` dan `/docs`, dicek 30 Nov 2026 di akhir sesi). Penyebab belum diketahui; asisten tidak diizinkan SSH ke VPS pada sesi itu. Minta user cek `systemctl status methics-face` / `journalctl -u methics-face`. Kemungkinan: service mati/crash setelah deploy, atau DB tidak terjangkau (startup fail-fast).
 3. **Sebelum deploy langkah 3–4 ke VPS:** nginx `client_max_body_size` masih 10M → naikkan ≥ `VIDEO_MAX_MB` (mis. `60M`). `.env` VPS boleh tidak ditambah variabel baru (semua punya default).
-4. Lanjut **langkah 5** (Bagian 4), lalu **langkah 6** (README, `.agents/rules/project.md`).
+4. Lanjut **langkah 7**: `tests/benchmark/` lalu R50 vs R100 (Bagian 3a dan `docs/benchmark-model.md` Bagian 5).
 
 ## 1. Konteks singkat
 
@@ -25,16 +25,16 @@ Catatan serah-terima untuk sesi berikutnya. Baca ini + `.agents/rules/project.md
 
 | Endpoint | Status | Keterangan |
 |---|---|---|
-| `GET /health` | ada | publik; belum ada field `database` (langkah 5) |
+| `GET /health` | ada | publik; field `database` (`ok`/`unreachable`, langkah 5). `status` tetap hanya status model |
 | `GET /models`, `POST /models/download`, `POST /models/switch` | ada | tidak berubah |
-| `POST /identify` | **baru (langkah 4)** | menggantikan `/embed` (sudah dihapus) |
-| `POST /register` | **baru (langkah 3b)** | video; menggantikan `/register` lama (`student_id`, 1–6 foto, stateless) |
-| `POST /register-image` | **baru (langkah 3a)** | 1–6 foto, fail-fast |
-| `GET/DELETE /subjects/{nim}` | belum | langkah 5 |
+| `POST /identify` | ada (langkah 4) | menggantikan `/embed` (file `embed.py` dihapus di langkah 5) |
+| `POST /register` | ada (langkah 3b) | video; menggantikan `/register` lama (`student_id`, 1–6 foto, stateless) |
+| `POST /register-image` | ada (langkah 3a) | 1–6 foto, fail-fast |
+| `GET/DELETE /subjects/{nim}` | **baru (langkah 5)** | `app/routers/subjects.py`. GET: `twin_nims`, `embeddings` per `model_id`, `active_model_id`, `enrolled_for_active_model`, waktu; 404 kalau tidak ada. DELETE: 200 `{nim, deleted, twin_group_dissolved}`; 404 kalau tidak ada |
 
 **Struktur:**
 ```
-app/            main.py, deps.py, schemas.py, routers/{system,models,identify,register}.py
+app/            main.py, deps.py, schemas.py, routers/{system,models,identify,register,subjects}.py
 src/
   config.py
   inference/    backend.py, model_manager.py, detectors/{base,scrfd}.py, recognizers/{base,arcface}.py
@@ -43,7 +43,7 @@ src/
   identification/ service.py (identify, decide)
   db/           schema.sql, pool.py, repository.py
 tests/          test_selector, test_quality, test_enrollment, test_enrollment_video,
-                test_identify, test_model_manager (59 tes, fake pipeline + fake repo, tanpa model/DB)
+                test_identify, test_model_manager, test_subjects (69 tes, fake pipeline + fake repo, tanpa model/DB)
 docs/           penjelasan.md (pendamping SRS), web-service.md (panduan tim web service),
                 konfirmasi.md (keputusan & usulan QR), benchmark-model.md
 ```
@@ -55,9 +55,11 @@ docs/           penjelasan.md (pendamping SRS), web-service.md (panduan tim web 
 - `src/face/__init__.py` **sengaja tidak** me-re-export pipeline (circular import). Import dari `src` atau `src.face.pipeline`.
 - Tidak ada global `pipeline` di app. Pakai `get_loaded_pipeline()` / `get_active_pipeline()`.
 - Endpoint berat (`/identify`, `/register`, `/register-image`) sudah `def` (threadpool).
+- **`repository.delete_subject(nim)`** mengembalikan `None` (tidak ada) atau list NIM yang grup kembarnya dibubarkan. Grup kembar yang tinggal < 2 anggota setelah delete dibubarkan dalam transaksi yang sama; kalau tidak, sisa anggota selalu dapat `twin` di `/identify` (bug yang diperbaiki di langkah 5). SQL ini baru dites dengan repo palsu, **belum** dengan PostgreSQL asli.
+- `/health` dan `/subjects` memakai `def` (bukan `async`) karena query DB blocking. Saat DB mati, `/health` menunggu sampai `DB_CONNECT_TIMEOUT` (5 s).
 - Status HTTP 413/422 ditulis sebagai **angka**, karena nama konstanta Starlette berbeda antar versi (`HTTP_422_UNPROCESSABLE_ENTITY` deprecated di versi baru).
 - **Bug lama sudah diperbaiki:** `models_config.json` dulu tidak pernah terbaca (lookup pakai path absolut). Sekarang `ModelManager.resolve_model_id()` memetakan path di dalam `models_dir` ke id repo; model tanpa entri config mencetak warning.
-- **Menjalankan tes di Linux:** `.venv` di repo adalah venv **Windows**. Buat venv sendiri (mis. di scratchpad): `python3 -m venv <dir> && <dir>/bin/pip install -r requirements.txt pytest httpx`, lalu `<dir>/bin/python -m pytest tests -q`. `tests/testing.py` bukan tes pytest (butuh file model).
+- **Menjalankan tes di Linux:** `.venv` di repo adalah venv **Windows**. Buat venv **Python 3.12** (sama dengan VPS; di 3.14 bug anotasi lolos tes tapi crash di produksi): `uv venv -p 3.12 <dir> && VIRTUAL_ENV=<dir> uv pip install -r requirements.txt pytest httpx`, lalu `<dir>/bin/python -m pytest tests -q` dan `<dir>/bin/python -c "import app.main"`. `tests/testing.py` bukan tes pytest (butuh file model).
 
 ## 3. Keputusan yang sudah disepakati
 
@@ -107,7 +109,8 @@ Dokumen lengkap: `docs/benchmark-model.md`.
 | SCRFD 2.5G @640 / @480 / @320 | 77 / 43 / 19 ms |
 - Perkiraan `/identify` ≈ 210 ms (R50) / 320 ms (R100). `/register` video 20 s ≈ 8 s SCRFD + 2 s ArcFace.
 - `NUM_THREADS` biarkan otomatis. Batching ArcFace tidak mempercepat.
-- `arcface_r50_fp16` bobotnya FP32 (174 MB). `arcface_webface42m` = ResNet-100, entrinya sudah di `models_config.json` (commit `3c3c461`); `norm_type`/`sim_threshold` masih asumsi.
+- `arcface_r50_fp16` bobotnya FP32 (174 MB). `arcface_webface42m` = ResNet-100, entrinya sudah di `models_config.json`; `norm_type`/`sim_threshold` masih asumsi.
+- **2 Des 2026:** `arcface_webface42m.onnx` sudah ada di `models/face_recognition/` lokal. Backbone diverifikasi dari graf ONNX: R50 = 53 Conv / 43,6 jt param, R100 = 103 Conv / 65,2 jt param, keduanya FP32, tanpa node normalisasi di graf (detail di `docs/benchmark-model.md` 2.1). Default `.env`/`config.py` masih R50.
 - **Rekomendasi R100**, menunggu evaluasi foto asli. Service VPS masih R50.
 
 **Rencana benchmark ujian:** akurasi (LFW / CFP-FP / AgeDB-30 + data sendiri: histogram genuine vs impostor, EER, rank-1, kasus kembar), efisiensi di VPS (latensi mean/p95, RAM, OpenVINO vs ORT, end-to-end `/identify`), model pembanding (MobileFaceNet, R50, R100, AdaFace IR-101, opsional FaceNet; detektor SCRFD 2.5G/10G, YOLO-FaceV2). Adil: detektor/aligner/foto sama, threshold per model pada FAR yang sama. Langkah: `tests/benchmark/` → R50 vs R100 → tetapkan model → kalibrasi threshold (pakai foto ESP32) → model lain.
@@ -117,10 +120,13 @@ Dokumen lengkap: `docs/benchmark-model.md`.
 1. ✅ Database (`775e24f`).
 2. ✅ Wajah utama (`cda67da`).
 3. ✅ Register: 3a `/register-image` + fix `models_config.json` (`37be2c9`), 3b `/register` video (`c287962`).
-4. ✅ Identifikasi `/identify`, hapus `/embed` (**belum di-commit**; `git rm app/routers/embed.py` sudah di-stage).
-5. **Subject & sistem (berikutnya):** `GET /subjects/{nim}` (pakai `repository.get_subject`, tanpa vektor: `twin_nims`, jumlah embedding per `model_id`, waktu), `DELETE /subjects/{nim}` (`repository.delete_subject`), field `database` di `/health` (`repository.ping()`). Fungsi DB-nya sudah ada.
-6. **Docs:** README (masih menyebut `/embed` dan `/register` lama), `.agents/rules/project.md` (bagian "Bukan tanggung jawab service ini" masih menyebut matching & penyimpanan embedding — sudah tidak benar). `docs/penjelasan.md` dan `docs/web-service.md` **sudah** diupdate sesi ini; update lagi setelah langkah 5.
-7. **Opsional / menunggu keputusan:**
+   (Langkah 1–4 sekarang tergabung di commit `f75534d`.)
+4. ✅ Identifikasi `/identify`, hapus `/embed`.
+5. ✅ Subject & sistem: `GET/DELETE /subjects/{nim}`, field `database` di `/health`, fix pembubaran grup kembar saat delete, hapus `app/routers/embed.py` (2 Des 2026).
+6. ✅ Docs: README, `.agents/rules/project.md`, `docs/penjelasan.md` (4.6, 4.7 baru, tabel endpoint, galat 404), `docs/web-service.md` (Bagian 7 baru `/subjects`, `/health.database`), `docs/benchmark-model.md` (verifikasi backbone).
+7. **Benchmark akurasi (berikutnya):** `tests/benchmark/` → R50 vs R100 dengan foto asli (cek juga `norm_type` R100) → tetapkan model → kalibrasi threshold. Belum ada foto teman sekelas/ESP32; tanyakan ke user.
+8. **Tes integrasi DB (disarankan):** jalankan `delete_subject`, `get_subject`, `ping` ke PostgreSQL asli (`docker compose ... up -d db`), terutama kasus hapus anggota kembar.
+9. **Opsional / menunggu keputusan:**
    - Kalibrasi threshold dengan foto/video ESP32 (script pengukur ukuran wajah, blur, pose). Mungkin ubah pengukuran blur ke resolusi asli.
    - Kalau ESP32 dipakai untuk register: ESP32 hanya streaming JPEG/MJPEG, bukan file video → opsi `/register` menerima banyak JPEG (pakai `enroll_video` dengan iterator frame).
    - Kalau SE pakai HP/webcam untuk register: opsi downscale + re-encode JPEG di server agar mirip ESP32 (mis. `ENROLL_DOWNSCALE_MAX_SIDE`, `ENROLL_JPEG_QUALITY`), default mati.
@@ -141,5 +147,6 @@ Dokumen lengkap: `docs/benchmark-model.md`.
 - **Lingkungan:** sesi terakhir berjalan di **Linux** (Claude Code, shell tersedia). Laptop user juga punya setup Windows + PowerShell + Scoop (venv Python 3.12; jangan Python 3.15 karena OpenVINO belum ada wheel-nya).
 - **VPS:** perubahan di VPS hanya atas permintaan user. User lebih suka mengurus file model di VPS sendiri. SSH dari asisten bisa ditolak oleh mode izin; kalau begitu minta user menjalankan perintahnya.
 - **Git remote:** `origin` GitHub via SSH (`git@github.com:AkihikoSaburo/methics-face.git`) + push kedua ke Gitea `https://git.algorithmics.web.id/hutao/methics-face.git` (gagal: butuh token atau port SSH yang benar).
-- `.gitignore` **tidak lagi** mengabaikan `docs/` (file di `docs/` ikut ter-commit). `.agents/` masih diabaikan.
+- `.gitignore` **tidak lagi** mengabaikan `docs/` (diperbaiki user 2 Des 2026; sempat kembali diabaikan setelah history ditulis ulang). `.agents/` masih diabaikan.
+- **Kerja langkah yang sudah disepakati:** kalau user bilang "lanjutkan langkah N", langsung kerjakan dengan default aman tanpa banyak pertanyaan; sebutkan pilihan default di ringkasan.
 - Jangan hapus `__init__.py`. File-file itu berisi re-export dan registry adapter.

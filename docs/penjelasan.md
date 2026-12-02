@@ -11,7 +11,7 @@ Sistem ini merupakan layanan mikro (*microservice*) biometrik berbasis **FastAPI
 1. **Deteksi Wajah (Face Detection):** Menggunakan arsitektur **SCRFD** (*Sample and Computation Redistribution for Face Detection*) dari InsightFace, dengan model default `scrfd_2.5g_bnkps` dan alternatif `scrfd_10g`. Selain *bounding box*, SCRFD menghasilkan **5 titik landmark wajah** (mata kiri, mata kanan, ujung hidung, sudut mulut kiri, sudut mulut kanan).
 2. **Pemilihan Wajah Utama (Primary Face Selection):** Apabila sebuah citra memuat lebih dari satu wajah, sistem memilih satu wajah utama berdasarkan **ukuran dan kedekatannya ke tengah citra**, sehingga orang yang berlalu-lalang di latar belakang tidak ikut diproses.
 3. **Penyelarasan Wajah (Face Alignment):** Menggunakan **transformasi kesebangunan** (*similarity transform*) berbasis 5 landmark untuk memetakan wajah ke ruang kanonikal $112 \times 112$ piksel sesuai standar ArcFace. Penyelarasan berbasis *bounding box* hanya dipakai sebagai cadangan apabila landmark tidak tersedia.
-4. **Pengenalan Wajah (Face Recognition / Feature Extraction):** Menggunakan arsitektur **ArcFace (ResNet-50)** untuk mengekstraksi vektor fitur berdimensi 512 (*512-dimensional embedding vector*) yang dinormalisasi $L_2$.
+4. **Pengenalan Wajah (Face Recognition / Feature Extraction):** Menggunakan arsitektur **ArcFace (ResNet-50)** untuk mengekstraksi vektor fitur berdimensi 512 (*512-dimensional embedding vector*) yang dinormalisasi $L_2$. Model ArcFace ResNet-100 (`arcface_webface42m`) telah tersedia sebagai kandidat pengganti dan menunggu hasil *benchmark* akurasi (lihat [`benchmark-model.md`](benchmark-model.md)).
 5. **Basis Data Embedding:** **PostgreSQL + pgvector** menyimpan NIM dan vektor embedding mahasiswa. Data mahasiswa lainnya (identitas, jadwal, catatan presensi) tetap dikelola oleh aplikasi methics utama. Vektor embedding **tidak pernah dikirim ke luar layanan**.
 6. **Runtime Inferensi:** Model ONNX dieksekusi menggunakan **OpenVINO** sebagai runtime utama, dengan **ONNX Runtime** sebagai cadangan (*fallback*) otomatis.
 7. **Model Asset Manager:** Modul pengelola model yang terintegrasi langsung dengan **Hugging Face Hub** (`AkihikoSaburo/methics`) untuk katalogisasi, pengunduhan otomatis (*auto-download*), dan pergantian model saat aplikasi berjalan (*hot-switching*).
@@ -27,11 +27,14 @@ graph TD
     Endpoints -->|POST /register, POST /register-image| Enroll[Enrollment Service]
     Endpoints -->|GET /models, POST /models/download, POST /models/switch| MM[ModelManager]
     Endpoints -->|GET /health| Health[Status Sistem]
+    Endpoints -->|GET, DELETE /subjects/nim| Subj[Pengelolaan Subjek]
 
     Ident --> Pipe[FacePipeline Orchestrator]
     Enroll --> Pipe
     Ident <-->|kNN search| DB[(PostgreSQL + pgvector)]
     Enroll -->|Simpan embedding| DB
+    Subj <-->|Baca / hapus subjek| DB
+    Health -.->|ping| DB
 
     Pipe --> Det[Detector: SCRFD]
     Pipe --> Sel[Pemilihan Wajah Utama]
@@ -51,7 +54,7 @@ graph TD
 
 | Lapisan | Lokasi | Tanggung Jawab |
 | :--- | :--- | :--- |
-| **HTTP** | `app/` | Aplikasi FastAPI (`main.py`), autentikasi dan dependensi (`deps.py`), skema Pydantic (`schemas.py`), serta router per fitur (`routers/`: `system`, `models`, `identify`, `register`). |
+| **HTTP** | `app/` | Aplikasi FastAPI (`main.py`), autentikasi dan dependensi (`deps.py`), skema Pydantic (`schemas.py`), serta router per fitur (`routers/`: `system`, `models`, `identify`, `register`, `subjects`). |
 | **Inferensi** | `src/inference/` | Runtime inferensi (`backend.py`), pengelola model (`model_manager.py`), adaptor detektor (`detectors/`) dan rekognizer (`recognizers/`). |
 | **Pemrosesan Wajah** | `src/face/` | Geometri dan NMS (`geometry.py`), pemilihan wajah utama (`selector.py`), penilaian kualitas wajah (`quality.py`), penyelarasan (`aligner.py`), dan orkestrasi pipeline (`pipeline.py`). |
 | **Pendaftaran** | `src/enrollment/` | Alur pendaftaran dari foto dan video (`service.py`) serta pembacaan video (`video_reader.py`). |
@@ -328,6 +331,24 @@ Endpoint publik (tanpa token) ini berfungsi sebagai *readiness probe* dan *liven
 - Menyajikan waktu aktif server (`uptime_seconds`).
 - Menampilkan model deteksi dan rekognisi yang sedang aktif (`det_model`, `rec_model`).
 - Menampilkan **runtime inferensi yang aktif** untuk setiap model (`runtime`), misalnya `{"face_detection": "openvino:CPU", "face_recognition": "openvino:CPU"}`. Nilai ini menunjukkan apakah sistem berjalan dengan OpenVINO atau sedang memakai ONNX Runtime sebagai cadangan.
+- Menampilkan **status koneksi basis data** (`database`: `"ok"` atau `"unreachable"`) berdasarkan kueri sederhana `SELECT 1`. Status basis data dilaporkan terpisah dan tidak mengubah nilai `status`, yang hanya mencerminkan kesiapan model. Apabila basis data tidak merespons, jawaban `/health` tertunda paling lama `DB_CONNECT_TIMEOUT` detik.
+
+---
+
+### 4.7. Alur Pengelolaan Data Subjek (`GET` dan `DELETE /subjects/{nim}`)
+
+Kedua endpoint ini dilindungi Bearer Token dan hanya bekerja dengan metadata; **vektor embedding tidak pernah dikembalikan**.
+
+#### 1. Informasi Pendaftaran (`GET /subjects/{nim}`):
+- Sistem membaca data subjek dari tabel `face_subject`, menghitung jumlah embedding per `model_id` pada tabel `face_embedding`, dan mengambil daftar NIM lain dalam grup kembar yang sama.
+- Respons memuat `nim`, `twin_nims`, `embeddings` (jumlah embedding per `model_id`), `active_model_id` (rekognizer yang sedang dipakai), `enrolled_for_active_model`, `enrolled_at`, dan `updated_at`.
+- `enrolled_for_active_model` bernilai `false` apabila NIM hanya memiliki embedding dari rekognizer lain. NIM tersebut tidak dapat ditemukan oleh `/identify` sampai mendaftar ulang. Informasi ini berguna setelah pergantian model (Bagian 4.5).
+- NIM yang tidak terdaftar menghasilkan `404 Subject not found`.
+
+#### 2. Penghapusan Subjek (`DELETE /subjects/{nim}`):
+- Dalam satu transaksi, sistem menghapus baris `face_subject`; seluruh embedding NIM tersebut (untuk semua `model_id`) ikut terhapus melalui `ON DELETE CASCADE`.
+- **Pembubaran grup kembar:** apabila subjek yang dihapus anggota grup kembar dan grup tersebut tinggal berisi kurang dari dua anggota, grup dibubarkan dan anggota yang tersisa dilepas dari grup. Tanpa langkah ini, mahasiswa yang tersisa akan selalu mendapat status `twin` pada `/identify`, padahal kembarannya sudah tidak terdaftar. NIM yang dilepas dikembalikan pada `twin_group_dissolved`.
+- Respons: `{"nim": ..., "deleted": true, "twin_group_dissolved": [...]}`. NIM yang tidak terdaftar menghasilkan `404 Subject not found`.
 
 ---
 
@@ -335,7 +356,9 @@ Endpoint publik (tanpa token) ini berfungsi sebagai *readiness probe* dan *liven
 
 | Metode HTTP | Endpoint | Autentikasi | Deskripsi Fungsi | Parameter Input Kunci | Format Keluaran |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **GET** | `/health` | Publik | Pemeriksaan status, model aktif, dan runtime inferensi | - | `application/json` |
+| **GET** | `/health` | Publik | Pemeriksaan status, model aktif, runtime inferensi, dan koneksi basis data | - | `application/json` |
+| **GET** | `/subjects/{nim}` | Bearer Token | Informasi pendaftaran wajah sebuah NIM (tanpa vektor) | `nim` (path) | `application/json` |
+| **DELETE** | `/subjects/{nim}` | Bearer Token | Menghapus NIM beserta seluruh embedding-nya | `nim` (path) | `application/json` |
 | **POST** | `/identify` | Bearer Token | Identifikasi 1:N mahasiswa pada foto presensi; mengembalikan NIM dan status | `image` (file), `conf_threshold` (form) | `application/json` |
 | **POST** | `/register` | Bearer Token | Pendaftaran wajah dari video, disimpan ke basis data | `nim`, `video` (file), `confirm_twin_of`, `conf_threshold` (form) | `application/json` |
 | **POST** | `/register-image` | Bearer Token | Pendaftaran wajah dari 1–6 foto (*fail-fast*), disimpan ke basis data | `nim`, `images` (file, 1–6), `confirm_twin_of`, `conf_threshold` (form) | `application/json` |
@@ -404,6 +427,7 @@ Dalam perancangan SRS, alur alternatif penanganan kondisi galat didefinisikan se
 | **400 Bad Request** | Parameter tidak valid | `/register-image` menerima 0 atau lebih dari 6 foto, atau `confirm_twin_of` sama dengan `nim`. | Menolak permintaan sebelum pemrosesan. |
 | **400 Bad Request** | `Model Switch/Download Error` | Model ID tidak ditemukan, unduhan gagal, atau model tidak dapat dimuat. | Pipeline tetap mempertahankan model lama yang sedang aktif. |
 | **401 Unauthorized** | `Invalid or missing API token` | Token Bearer tidak dikirim, salah, atau `API_TOKEN` belum dikonfigurasi di server. | Menolak permintaan (*fail-closed*). |
+| **404 Not Found** | `Subject not found` | NIM pada `GET`/`DELETE /subjects/{nim}` tidak terdaftar. | Tidak ada perubahan data. |
 | **413 Payload Too Large** | `video exceeds ... MB` | Video melebihi `VIDEO_MAX_MB`. | Penulisan berkas sementara dihentikan dan berkas dihapus. |
 | **422 Unprocessable Entity** | `No face detected` | Foto pada `/identify` tidak memuat wajah. | ArcFace tidak dijalankan; klien diminta mengambil foto ulang. |
 | **422 Unprocessable Entity** | `multiple faces` | Foto pada `/identify` memuat dua wajah yang sama menonjol di tengah. | ArcFace tidak dijalankan; klien diminta mengambil foto ulang dengan satu orang. |
@@ -417,7 +441,5 @@ Dalam perancangan SRS, alur alternatif penanganan kondisi galat didefinisikan se
 
 ## 8. Rencana Pengembangan (Belum Diimplementasikan)
 
-- Endpoint pengelolaan data subjek: `GET /subjects/{nim}` (informasi pendaftaran tanpa vektor) dan `DELETE /subjects/{nim}`.
-- Informasi status koneksi basis data pada `/health`.
 - Kalibrasi ambang (`sim_threshold`, `MIN_FACE_SIZE`, `BLUR_THRESHOLD`, dan lainnya) menggunakan citra ESP32-CAM asli, serta penetapan model rekognizer final (ArcFace R50 atau R100) melalui *benchmark*.
 - Verifikasi tambahan melalui QR Code untuk status `ambiguous` dan `twin` pada aplikasi methics utama (masih didiskusikan; lihat `konfirmasi.md`).

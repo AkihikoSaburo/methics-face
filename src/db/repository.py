@@ -149,11 +149,37 @@ def get_subject(nim: str) -> Optional[Dict[str, Any]]:
     return subject
 
 
-def delete_subject(nim: str) -> bool:
-    """Delete a subject (embeddings cascade). Returns True if it existed."""
+def delete_subject(nim: str) -> Optional[List[str]]:
+    """
+    Delete a subject (embeddings cascade). Returns None if it did not exist.
+
+    If the subject was a twin and its group is left with fewer than 2 members,
+    the group is dissolved in the same transaction; otherwise the remaining NIM
+    would be reported as ``twin`` by /identify forever. Returns the NIMs whose
+    twin group was dissolved (``[]`` if none).
+    """
     with get_pool().connection() as conn:
-        cur = conn.execute("DELETE FROM face_subject WHERE nim = %s", (nim,))
-        return cur.rowcount > 0
+        row = conn.execute(
+            "DELETE FROM face_subject WHERE nim = %s RETURNING twin_group_id", (nim,)
+        ).fetchone()
+        if row is None:
+            return None
+        group_id = row[0]
+        if group_id is None:
+            return []
+        rest = conn.execute(
+            "SELECT nim FROM face_subject WHERE twin_group_id = %s ORDER BY nim FOR UPDATE",
+            (group_id,),
+        ).fetchall()
+        if len(rest) >= 2:
+            return []
+        conn.execute(
+            "UPDATE face_subject SET twin_group_id = NULL, updated_at = now() "
+            "WHERE twin_group_id = %s",
+            (group_id,),
+        )
+        conn.execute("DELETE FROM twin_group WHERE id = %s", (group_id,))
+        return [r[0] for r in rest]
 
 
 def ping() -> bool:
