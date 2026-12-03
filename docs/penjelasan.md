@@ -233,16 +233,17 @@ Endpoint ini mendaftarkan wajah mahasiswa dari video pendek yang direkam operato
 2. **Penyimpanan sementara:** video ditulis ke berkas sementara secara bertahap. Apabila ukurannya melebihi `VIDEO_MAX_MB` (default 50 MB), sistem mengembalikan `413`. Berkas sementara selalu dihapus setelah pemrosesan.
 3. **Pemeriksaan kembar:** apabila `confirm_twin_of` diisi tetapi NIM tersebut belum terdaftar, pendaftaran gagal (`twin_not_found`) sebelum model dijalankan.
 4. **Pengambilan frame:** frame diambil sekitar `VIDEO_SAMPLE_FPS` (default 5) frame per detik, hanya dari `VIDEO_MAX_SECONDS` (default 20) detik pertama. Video yang tidak dapat dibaca menghasilkan `400`.
-5. **Tahap deteksi (tanpa ArcFace):** pada setiap frame dilakukan deteksi, pemilihan wajah utama, dan penilaian kualitas (Bagian 3.2).
+5. **Penyamaan dengan kamera absensi:** setiap frame diperkecil ke resolusi ESP32-CAM (Bagian 4.3a) sebelum diproses lebih lanjut.
+6. **Tahap deteksi (tanpa ArcFace):** pada setiap frame dilakukan deteksi, pemilihan wajah utama, dan penilaian kualitas (Bagian 3.2).
    - Frame tanpa wajah, dengan wajah ambigu, atau berkualitas buruk **dilewati** (tidak menggagalkan pendaftaran).
    - Dari frame yang lolos, hanya potongan wajah $112 \times 112$ yang disimpan di memori, bukan frame utuh, agar penggunaan RAM tetap kecil.
    - Apabila sampai detik ke-`VIDEO_NO_FACE_GRACE_SECONDS` (default 2) belum ada wajah sama sekali, pemrosesan **dihentikan lebih awal** dengan status `failed` (`no_face`).
-6. **Pemeriksaan jumlah frame:** apabila frame berwajah atau frame yang lolos kurang dari `ENROLL_MIN_EMBEDDINGS` (default 3), pendaftaran gagal (`no_face`, `ambiguous_face`, atau `low_quality`) tanpa menjalankan ArcFace.
-7. **Tahap ekstraksi fitur terbatas:** dari frame yang lolos dipilih paling banyak $2 \times$ `ENROLL_MAX_EMBEDDINGS` (default 16) frame dengan **pose paling beragam** (pemilihan *greedy* berdasarkan jarak *yaw*/*pitch*, dimulai dari frame frontal terbaik). Hanya frame inilah yang diproses ArcFace.
-8. **Konsistensi identitas:** sistem mencari identitas dominan dalam video. Embedding yang paling mirip dengan seluruh embedding lain (*medoid*) dijadikan acuan; embedding yang tidak cukup mirip dengan rata-rata kelompok acuan (< `ENROLL_CONSISTENCY_THRESHOLD`) dibuang. Dengan cara ini, orang lain yang sempat tertangkap di beberapa frame tidak ikut tersimpan. Apabila sisa embedding kurang dari minimum, pendaftaran gagal (`inconsistent_identity`).
-9. **Pemilihan akhir:** dari embedding yang konsisten dipilih paling banyak `ENROLL_MAX_EMBEDDINGS` (default 8) dengan pose paling beragam.
-10. **Pemeriksaan duplikat dan penyimpanan** (Bagian 4.4).
-11. Sistem mengembalikan status pendaftaran beserta statistik jumlah frame di setiap tahap (`video`).
+7. **Pemeriksaan jumlah frame:** apabila frame berwajah atau frame yang lolos kurang dari `ENROLL_MIN_EMBEDDINGS` (default 3), pendaftaran gagal (`no_face`, `ambiguous_face`, atau `low_quality`) tanpa menjalankan ArcFace.
+8. **Tahap ekstraksi fitur terbatas:** dari frame yang lolos dipilih paling banyak $2 \times$ `ENROLL_MAX_EMBEDDINGS` (default 16) frame dengan **pose paling beragam** (pemilihan *greedy* berdasarkan jarak *yaw*/*pitch*, dimulai dari frame frontal terbaik). Hanya frame inilah yang diproses ArcFace.
+9. **Konsistensi identitas:** sistem mencari identitas dominan dalam video. Embedding yang paling mirip dengan seluruh embedding lain (*medoid*) dijadikan acuan; embedding yang tidak cukup mirip dengan rata-rata kelompok acuan (< `ENROLL_CONSISTENCY_THRESHOLD`) dibuang. Dengan cara ini, orang lain yang sempat tertangkap di beberapa frame tidak ikut tersimpan. Apabila sisa embedding kurang dari minimum, pendaftaran gagal (`inconsistent_identity`).
+10. **Pemilihan akhir:** dari embedding yang konsisten dipilih paling banyak `ENROLL_MAX_EMBEDDINGS` (default 8) dengan pose paling beragam.
+11. **Pemeriksaan duplikat dan penyimpanan** (Bagian 4.4).
+12. Sistem mengembalikan status pendaftaran beserta statistik jumlah frame di setiap tahap (`video`).
 
 ---
 
@@ -252,10 +253,23 @@ Endpoint ini mendaftarkan wajah dari **1–6 foto** dengan pose berbeda. Pose ya
 
 1. Klien mengirimkan `nim`, berkas `images` (1–6), `confirm_twin_of` opsional, dan `conf_threshold` opsional. Jumlah foto di luar rentang 1–6 menghasilkan `400`.
 2. **Pemeriksaan kembar** sama seperti pada video.
-3. **Tahap deteksi pada SELURUH foto (tanpa ArcFace):** setiap foto melalui deteksi, pemilihan wajah utama, dan penilaian kualitas. Apabila **satu saja** foto tidak memuat wajah (`no_face`), memuat wajah ambigu (`ambiguous_face`), atau berkualitas buruk (`low_quality`), pendaftaran langsung gagal. Respons mencantumkan nomor urut, nama berkas, dan alasan setiap foto yang bermasalah (`image_issues`). Tidak ada embedding yang dihitung maupun disimpan.
+3. **Tahap deteksi pada SELURUH foto (tanpa ArcFace):** setiap foto diperkecil ke resolusi ESP32-CAM (Bagian 4.3a), lalu melalui deteksi, pemilihan wajah utama, dan penilaian kualitas. Apabila **satu saja** foto tidak memuat wajah (`no_face`), memuat wajah ambigu (`ambiguous_face`), atau berkualitas buruk (`low_quality`), pendaftaran langsung gagal. Respons mencantumkan nomor urut, nama berkas, dan alasan setiap foto yang bermasalah (`image_issues`). Tidak ada embedding yang dihitung maupun disimpan.
 4. **Tahap ekstraksi fitur:** ArcFace dijalankan pada wajah utama setiap foto.
 5. **Konsistensi identitas:** setiap embedding harus cukup mirip dengan rata-rata embedding foto lainnya (≥ `ENROLL_CONSISTENCY_THRESHOLD`, default 0,35). Foto yang tampak seperti orang lain menyebabkan pendaftaran gagal (`inconsistent_identity`).
 6. **Pemeriksaan duplikat dan penyimpanan** (Bagian 4.4).
+
+### 4.3a. Penyamaan Citra Pendaftaran dengan Kamera Absensi
+
+Kamera yang dipakai saat pendaftaran **berbeda** dengan kamera absensi. Absensi memakai ESP32-CAM yang beresolusi rendah dan berkompresi JPEG, sedangkan pendaftaran memakai kamera lain yang umumnya lebih tajam. Embedding dari citra tajam beresolusi tinggi cenderung kurang mirip dengan embedding dari foto ESP32-CAM milik orang yang sama, sehingga skor kemiripan saat absensi turun.
+
+Karena itu, setiap frame video dan setiap foto pendaftaran **diperkecil ke resolusi ESP32-CAM sebelum tahap apa pun** (deteksi, penilaian kualitas, dan ArcFace):
+
+- Resolusi target diatur dengan `ENROLL_CAMERA_RESOLUTION` (default `640x480`, sesuai mode VGA ESP32-CAM yang dipakai). Citra diperkecil agar muat di dalam resolusi tersebut dengan **rasio aspek tetap**, memakai interpolasi `INTER_AREA`. Contoh: video 1920×1080 menjadi 640×360.
+- Untuk video potret (ponsel tegak), kotak target otomatis diputar (480×640).
+- Citra yang sudah lebih kecil dari target **tidak diperbesar**.
+- Opsional, `ENROLL_JPEG_QUALITY` (1–100) mengompresi ulang citra sebagai JPEG untuk meniru artefak kompresi ESP32-CAM. Default `0` (mati).
+
+Konsekuensinya, ambang kualitas (`MIN_FACE_SIZE`, `BLUR_THRESHOLD`) dinilai pada citra yang sudah diperkecil, sama seperti kondisi saat absensi. `/identify` tidak diubah karena fotonya memang berasal dari ESP32-CAM.
 
 ---
 
@@ -395,6 +409,8 @@ Seluruh nilai berikut masih bersifat usulan dan akan dikalibrasi dengan data asl
 | `MIN_FACE_SIZE` | `80` | Ukuran wajah minimum (piksel) saat pendaftaran. |
 | `BLUR_THRESHOLD` | `60` | Ketajaman minimum (variansi Laplacian) saat pendaftaran. |
 | `ENROLL_MAX_YAW` / `ENROLL_MAX_PITCH` | `45` / `35` | Batas pose kepala (derajat) saat pendaftaran. |
+| `ENROLL_CAMERA_RESOLUTION` | `640x480` | Resolusi kamera absensi (ESP32-CAM, mode VGA); citra pendaftaran diperkecil ke ukuran ini. `off` menonaktifkan. |
+| `ENROLL_JPEG_QUALITY` | `0` | Kualitas re-encode JPEG (1–100) untuk meniru kompresi ESP32-CAM; `0` = mati. |
 | `ENROLL_MIN_EMBEDDINGS` / `ENROLL_MAX_EMBEDDINGS` | `3` / `8` | Jumlah minimum frame layak dan jumlah embedding yang disimpan (video). |
 | `VIDEO_MAX_MB` / `VIDEO_MAX_SECONDS` | `50` / `20` | Batas ukuran unggahan dan durasi video yang diproses. |
 | `VIDEO_SAMPLE_FPS` | `5` | Jumlah frame yang diambil per detik. |

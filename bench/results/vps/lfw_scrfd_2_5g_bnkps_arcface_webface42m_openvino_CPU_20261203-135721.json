@@ -1,0 +1,203 @@
+{
+  "dataset": "LFW",
+  "det_model": "/opt/methics-face/models/face_detection/scrfd_2.5g_bnkps.onnx",
+  "rec_model": "/opt/methics-face/models/face_recognition/arcface_webface42m.onnx",
+  "runtime": {
+    "face_detection": "openvino:CPU",
+    "face_recognition": "openvino:CPU"
+  },
+  "sim_threshold": 0.45,
+  "date": "2026-12-03 13:57:21",
+  "verify": {
+    "pairs": 6000,
+    "pairs_with_fallback_face": 25,
+    "image_status": {
+      "ok": 7685,
+      "no_face": 11,
+      "ambiguous": 5
+    },
+    "kfold_accuracy": {
+      "mean": 0.9983333333333333,
+      "std": 0.0023570226039551657,
+      "per_fold": [
+        0.995,
+        1.0,
+        1.0,
+        0.9983,
+        0.9933,
+        1.0,
+        0.9967,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "threshold_mean": 0.28422988653182985
+    },
+    "production_threshold": {
+      "threshold": 0.45,
+      "accuracy": 0.991,
+      "tar": 0.982,
+      "far": 0.0
+    },
+    "tar_at_far": {
+      "0.001": {
+        "threshold": 0.19110967318875885,
+        "tar": 0.997,
+        "far": 0.0013333333333333333,
+        "impostor_pairs_allowed": 3
+      },
+      "0.01": {
+        "threshold": 0.14236514370305633,
+        "tar": 0.998,
+        "far": 0.010333333333333333,
+        "impostor_pairs_allowed": 30
+      }
+    },
+    "eer": {
+      "eer": 0.002666666666666686,
+      "threshold": 0.17414343357086182
+    },
+    "auc": 0.999503,
+    "score_stats": {
+      "genuine_mean": 0.688711941242218,
+      "genuine_p05": 0.5210214257240295,
+      "impostor_mean": 0.0028005638159811497,
+      "impostor_p99": 0.14236605167388916
+    },
+    "plots": []
+  },
+  "identify": {
+    "known": {
+      "n": 3519,
+      "rank1_ignoring_threshold": 0.9965772960638904,
+      "match_correct": 0.9784029553850526,
+      "match_WRONG_person": 0.0008525149190110827,
+      "ambiguous": 0.0005683432793407218,
+      "ambiguous_truth_in_candidates": 0.0005683432793407218,
+      "no_match_FNIR": 0.01648195510088093,
+      "rejected_no_or_multi_face": 0.003694231315714692
+    },
+    "unknown": {
+      "n": 1542,
+      "no_match_correct_reject": 0.9961089494163424,
+      "match_FPIR": 0.0038910505836575876,
+      "ambiguous": 0.0,
+      "rejected_no_or_multi_face": 0.0
+    },
+    "threshold_sweep": [
+      {
+        "threshold": 0.25,
+        "known_TPIR": 0.9960068454078722,
+        "known_wrong": 0.001426126640045636,
+        "unknown_FPIR": 0.1549935149156939
+      },
+      {
+        "threshold": 0.3,
+        "known_TPIR": 0.9951511694238449,
+        "known_wrong": 0.0011409013120365088,
+        "unknown_FPIR": 0.018158236057068743
+      },
+      {
+        "threshold": 0.35,
+        "known_TPIR": 0.9940102681118084,
+        "known_wrong": 0.0011409013120365088,
+        "unknown_FPIR": 0.0038910505836575876
+      },
+      {
+        "threshold": 0.4,
+        "known_TPIR": 0.9903023388476897,
+        "known_wrong": 0.0011409013120365088,
+        "unknown_FPIR": 0.0038910505836575876
+      },
+      {
+        "threshold": 0.45,
+        "known_TPIR": 0.9823160296634341,
+        "known_wrong": 0.0011409013120365088,
+        "unknown_FPIR": 0.0038910505836575876
+      },
+      {
+        "threshold": 0.5,
+        "known_TPIR": 0.9609241300627496,
+        "known_wrong": 0.0011409013120365088,
+        "unknown_FPIR": 0.0038910505836575876
+      },
+      {
+        "threshold": 0.55,
+        "known_TPIR": 0.9161437535653166,
+        "known_wrong": 0.0008556759840273817,
+        "unknown_FPIR": 0.00324254215304799
+      },
+      {
+        "threshold": 0.6,
+        "known_TPIR": 0.8314318311466058,
+        "known_wrong": 0.0005704506560182544,
+        "unknown_FPIR": 0.00324254215304799
+      },
+      {
+        "threshold": 0.65,
+        "known_TPIR": 0.6873930405019966,
+        "known_wrong": 0.0005704506560182544,
+        "unknown_FPIR": 0.0019455252918287938
+      }
+    ],
+    "setup": {
+      "enrolled_identities": 1509,
+      "gallery_embeddings": 1509,
+      "gallery_skipped_no_clean_face": 3,
+      "top_k": 20,
+      "margin": 0.05
+    },
+    "database": {
+      "top1_mismatch_vs_numpy": 0,
+      "max_top1_similarity_diff": 2.980232238769531e-07,
+      "query_ms_mean": 9.90865389685611,
+      "query_ms_p95": 10.054575596586801,
+      "queries": 5048
+    },
+    "errors_sample": [
+      {
+        "img": "Donald_Rumsfeld/Donald_Rumsfeld_0041.jpg",
+        "truth": "LFW00356",
+        "status": "match",
+        "nim": "LFW01215",
+        "sim": 0.5811,
+        "candidates": [],
+        "top1_nim": "LFW01215",
+        "top1_sim": 0.58110111951828,
+        "truth_name": "Donald_Rumsfeld",
+        "pred_name": "Richard_Myers"
+      },
+      {
+        "img": "Michael_Schumacher/Michael_Schumacher_0008.jpg",
+        "truth": "LFW01004",
+        "status": "match",
+        "nim": "LFW01284",
+        "sim": 0.5427,
+        "candidates": [],
+        "top1_nim": "LFW01284",
+        "top1_sim": 0.5426815748214722,
+        "truth_name": "Michael_Schumacher",
+        "pred_name": "Rubens_Barrichello"
+      },
+      {
+        "img": "Sepp_Blatter/Sepp_Blatter_0003.jpg",
+        "truth": "LFW01322",
+        "status": "match",
+        "nim": "LFW00757",
+        "sim": 0.6975,
+        "candidates": [],
+        "top1_nim": "LFW00757",
+        "top1_sim": 0.69754558801651,
+        "truth_name": "Sepp_Blatter",
+        "pred_name": "Joseph_Blatter"
+      }
+    ],
+    "split": {
+      "gallery_size": 1,
+      "unknown_frac": 0.1,
+      "max_probes": 5,
+      "max_singles": 1000,
+      "seed": 0
+    }
+  }
+}

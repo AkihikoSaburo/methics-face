@@ -22,6 +22,7 @@ import numpy as np
 from ..config import settings
 from ..db import repository
 from ..face.quality import FaceQuality, QualityThresholds, assess_face, quality_issues
+from .camera import CameraProfile
 
 EnrollmentStatus = Literal["registered", "possible_duplicate", "failed"]
 
@@ -37,6 +38,7 @@ class EnrollmentConfig:
     min_embeddings: int = 3          # video: fewer usable frames => failed
     max_embeddings: int = 8          # video: embeddings stored per NIM
     no_face_grace_seconds: float = 2.0  # video: stop early if no face by then
+    camera: CameraProfile = CameraProfile()  # make frames look like the attendance camera (default: off)
 
     @classmethod
     def from_settings(cls) -> "EnrollmentConfig":
@@ -54,6 +56,9 @@ class EnrollmentConfig:
             min_embeddings=settings.enroll_min_embeddings,
             max_embeddings=settings.enroll_max_embeddings,
             no_face_grace_seconds=settings.video_no_face_grace_seconds,
+            camera=CameraProfile.parse(
+                settings.enroll_camera_resolution, settings.enroll_jpeg_quality
+            ),
         )
 
 
@@ -182,11 +187,16 @@ def prepare_faces(
     images: Sequence[Tuple[Optional[str], np.ndarray]],
     thresholds: QualityThresholds,
     conf_threshold: Optional[float] = None,
+    camera: CameraProfile = CameraProfile(),
 ) -> Tuple[List[_PreparedFace], List[ImageIssue]]:
-    """Stage 1 (no recognizer): detect, choose primary face and check quality on every image."""
+    """
+    Stage 1 (no recognizer): detect, choose primary face and check quality on every image.
+    Images are first converted with `camera` (e.g. downscaled to ESP32 resolution).
+    """
     prepared: List[_PreparedFace] = []
     issues: List[ImageIssue] = []
     for idx, (filename, img) in enumerate(images, start=1):
+        img = camera.apply(img)
         boxes, scores, landmarks = pipeline.detect(img, conf_threshold=conf_threshold)
         selection = pipeline.select_primary(img, boxes, scores)
         if selection.status == "no_face":
@@ -238,7 +248,7 @@ def enroll_images(
         return failed("twin_not_found", f"NIM {confirm_twin_of} is not enrolled")
 
     # 1. Detection + quality on ALL images; recognizer has not run yet.
-    prepared, issues = prepare_faces(pipeline, images, cfg.quality, conf_threshold)
+    prepared, issues = prepare_faces(pipeline, images, cfg.quality, conf_threshold, cfg.camera)
     if issues:
         bad = ", ".join(f"#{i.index}" for i in issues)
         return failed(_summarize_issues(issues), f"rejected image(s): {bad}", issues)
@@ -390,6 +400,7 @@ def enroll_video(
     """
     Enroll `nim` from sampled video frames (timestamp, BGR image).
 
+    0. Every frame is converted with `cfg.camera` (downscaled to the ESP32 resolution).
     1. Detect + primary face + quality on every frame (no recognizer); only the
        aligned crop of good frames is kept. Stops early with `no_face` if no
        face appears within `no_face_grace_seconds`.
@@ -413,6 +424,7 @@ def enroll_video(
     candidates: List[_FrameFace] = []
     for t, img in frames:
         stats.frames_sampled += 1
+        img = cfg.camera.apply(img)  # look like the attendance camera before anything else
         boxes, scores, landmarks = pipeline.detect(img, conf_threshold=conf_threshold)
         selection = pipeline.select_primary(img, boxes, scores)
         if selection.status == "no_face":

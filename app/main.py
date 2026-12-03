@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src import get_pipeline, settings
 from src.db import close_pool, init_pool
+from src.enrollment import EnrollmentConfig
 
 from . import deps
 from .routers import identify, models, register, subjects, system
@@ -46,6 +47,13 @@ async def lifespan(app: FastAPI):
         logger.warning(
             "API_TOKEN is not configured or empty. All protected endpoints will fail-closed and reject requests."
         )
+    # Fail fast on invalid enrollment settings (e.g. ENROLL_CAMERA_RESOLUTION).
+    camera = EnrollmentConfig.from_settings().camera
+    logger.info(
+        "Enrollment camera profile: %s",
+        f"{camera.width}x{camera.height}, jpeg={camera.jpeg_quality or 'off'}"
+        if camera.enabled else "off",
+    )
     logger.info("Initializing Face Recognition Pipeline models...")
     deps.start_time = time.time()
     try:

@@ -95,6 +95,11 @@ class Settings:
     enroll_max_pitch: float = float(os.getenv("ENROLL_MAX_PITCH", "35"))
     enroll_min_embeddings: int = int(os.getenv("ENROLL_MIN_EMBEDDINGS", "3"))
     enroll_max_embeddings: int = int(os.getenv("ENROLL_MAX_EMBEDDINGS", "8"))
+    # Registration uses a different camera than attendance (ESP32-CAM): enrollment
+    # frames are downscaled to this resolution ("WIDTHxHEIGHT", "off" disables) and
+    # optionally re-encoded as JPEG (1-100, 0 = off) before any processing.
+    enroll_camera_resolution: str = os.getenv("ENROLL_CAMERA_RESOLUTION", "640x480")
+    enroll_jpeg_quality: int = int(os.getenv("ENROLL_JPEG_QUALITY", "0"))
 
     # Video enrollment (POST /register)
     video_max_mb: float = float(os.getenv("VIDEO_MAX_MB", "50"))

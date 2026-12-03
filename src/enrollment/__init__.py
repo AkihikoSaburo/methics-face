@@ -1,5 +1,6 @@
 """Enrollment: register a student's face embeddings from still images or a video."""
 
+from .camera import CameraProfile
 from .service import (
     EnrollmentConfig,
     EnrollmentResult,
@@ -19,6 +20,7 @@ from .video_reader import (
 )
 
 __all__ = [
+    "CameraProfile",
     "EnrollmentConfig",
     "EnrollmentResult",
     "ImageIssue",

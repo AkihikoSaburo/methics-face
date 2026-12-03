@@ -1,0 +1,72 @@
+{
+  "dataset": "LFW",
+  "det_model": "face_detection/scrfd_2.5g_bnkps.onnx",
+  "rec_model": "face_recognition/arcface_r50_fp16.onnx",
+  "runtime": {
+    "face_detection": "openvino:CPU",
+    "face_recognition": "openvino:CPU"
+  },
+  "sim_threshold": 0.45,
+  "date": "2026-12-03 20:52:58",
+  "verify": {
+    "pairs": 6000,
+    "pairs_with_fallback_face": 25,
+    "image_status": {
+      "ok": 7685,
+      "no_face": 11,
+      "ambiguous": 5
+    },
+    "kfold_accuracy": {
+      "mean": 0.9970000000000001,
+      "std": 0.0023333333333333205,
+      "per_fold": [
+        0.9967,
+        0.9983,
+        1.0,
+        0.995,
+        0.9917,
+        0.9967,
+        0.9967,
+        0.9967,
+        1.0,
+        0.9983
+      ],
+      "threshold_mean": 0.24773250818252562
+    },
+    "production_threshold": {
+      "threshold": 0.45,
+      "accuracy": 0.9871666666666666,
+      "tar": 0.9743333333333334,
+      "far": 0.0
+    },
+    "tar_at_far": {
+      "0.001": {
+        "threshold": 0.21840718488557434,
+        "tar": 0.996,
+        "far": 0.0013333333333333333,
+        "impostor_pairs_allowed": 3
+      },
+      "0.01": {
+        "threshold": 0.1645851890311966,
+        "tar": 0.9976666666666667,
+        "far": 0.010333333333333333,
+        "impostor_pairs_allowed": 30
+      }
+    },
+    "eer": {
+      "eer": 0.0033333333333333166,
+      "threshold": 0.1990450620651245
+    },
+    "auc": 0.999137888888889,
+    "score_stats": {
+      "genuine_mean": 0.6885378360748291,
+      "genuine_p05": 0.5040014982223511,
+      "impostor_mean": 0.003165598027408123,
+      "impostor_p99": 0.16461783647537231
+    },
+    "plots": [
+      "/mnt/data/Kuliah/Semester_5/PTC/methics-face/bench/results/lfw_scrfd_2_5g_bnkps_arcface_r50_fp16_openvino_CPU_20261203-205258_hist.png",
+      "/mnt/data/Kuliah/Semester_5/PTC/methics-face/bench/results/lfw_scrfd_2_5g_bnkps_arcface_r50_fp16_openvino_CPU_20261203-205258_roc.png"
+    ]
+  }
+}

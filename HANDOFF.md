@@ -2,21 +2,22 @@
 
 Catatan serah-terima untuk sesi berikutnya. Baca ini + `.agents/rules/project.md` sebelum mulai.
 
-> Terakhir diperbarui: 2 Desember 2026. Langkah 1–6 selesai; berikutnya **benchmark akurasi R50 vs R100** (Bagian 4, langkah 7).
+> Terakhir diperbarui: 3 Desember 2026. Langkah 1–6 selesai (commit `a0a48bd`) + downscale register ke VGA ESP32 dan benchmark LFW `tests/benchmark/lfw.py` (**belum di-commit**). Benchmark LFW R50 vs R100 sudah jalan di laptop + VPS: **R100 unggul, `norm_type` R100 terkonfirmasi, pgvector terbukti benar**. Berikutnya: foto ESP32 asli untuk keputusan model + kalibrasi threshold (Bagian 4, langkah 7).
 
 ## 0. Mulai dari sini (sesi berikutnya)
 
-1. **Cek commit:** langkah 5–6 (subjects, `/health.database`, docs) dikerjakan 2 Des 2026; user yang commit sendiri. Jalankan `git status` dulu. **History git sudah ditulis ulang:** langkah 1–4 sekarang satu commit `f75534d` ("add postgresql database support"); hash lama di dokumen ini (`775e24f`, `cda67da`, `37be2c9`, `c287962`, `3c3c461`) sudah tidak ada.
+1. **Cek commit:** langkah 5–6 sudah di-commit (`a0a48bd`). Fitur downscale register (`src/enrollment/camera.py`, `tests/test_camera.py`, `.env.example` lengkap, docs) **belum di-commit** saat sesi ditutup; user yang commit sendiri. Jalankan `git status` dulu. **History git sudah ditulis ulang:** langkah 1–4 sekarang satu commit `f75534d` ("add postgresql database support"); hash lama di dokumen ini (`775e24f`, `cda67da`, `37be2c9`, `c287962`, `3c3c461`) sudah tidak ada.
 2. **⚠️ Produksi membalas 502** (`https://api.algorithmics.web.id/health` dan `/docs`, dicek 30 Nov 2026 di akhir sesi). Penyebab belum diketahui; asisten tidak diizinkan SSH ke VPS pada sesi itu. Minta user cek `systemctl status methics-face` / `journalctl -u methics-face`. Kemungkinan: service mati/crash setelah deploy, atau DB tidak terjangkau (startup fail-fast).
 3. **Sebelum deploy langkah 3–4 ke VPS:** nginx `client_max_body_size` masih 10M → naikkan ≥ `VIDEO_MAX_MB` (mis. `60M`). `.env` VPS boleh tidak ditambah variabel baru (semua punya default).
-4. Lanjut **langkah 7**: `tests/benchmark/` lalu R50 vs R100 (Bagian 3a dan `docs/benchmark-model.md` Bagian 5).
+4. Lanjut **langkah 7**: benchmark LFW sudah selesai (hasil di `docs/benchmark-model.md` Bagian 4). Sisa: foto ESP32 asli (tanyakan ke user), CFP-FP/AgeDB-30, lalu putuskan R50 vs R100 dan kalibrasi threshold.
+5. **Password DB VPS** (user `methics_face`) sempat ditulis langsung di command line VPS dan di chat (3 Des 2026). Sarankan user menggantinya (`ALTER USER ... PASSWORD`, update `/opt/methics-face/.env`, restart service).
 
 ## 1. Konteks singkat
 
 `methics-face` adalah microservice face recognition (FastAPI) untuk project utama **methics** (<https://github.com/cujud/methics>), tugas mata kuliah PTC semester 5, **prototype untuk expo**. Pipeline: detect (SCRFD) → pilih wajah utama → align (5-pt, 112×112) → embed (ArcFace 512-d, L2-normalized) → PostgreSQL + pgvector.
 
 - Divisi: **IoT** (ESP32-CAM + layar), **Software Engineering** (web service + mobile), dan divisi user (**Sistem Cerdas**, usulan nama: "Computer Vision") yang memegang repo ini.
-- **Kamera absensi = ESP32-CAM** (resolusi kecil). Kamera register belum diputuskan divisi SE; user ingin ESP32-CAM juga. Threshold kualitas harus dikalibrasi dengan foto ESP32 asli.
+- **Kamera absensi = ESP32-CAM** (resolusi kecil). **Kamera register BERBEDA** (dipastikan 2 Des 2026), jadi semua frame/foto register diperkecil ke resolusi ESP32 sebelum diproses (`src/enrollment/camera.py`, `ENROLL_CAMERA_RESOLUTION` default `640x480` = VGA, framesize ESP32-CAM yang dipakai (dikonfirmasi divisi IoT 2 Des 2026), `ENROLL_JPEG_QUALITY` default 0/mati). Threshold kualitas harus dikalibrasi dengan foto ESP32 asli.
 - Production di **VPS tanpa Docker** (systemd), lihat Bagian 3a. `docker-compose.yml` hanya untuk tes lokal.
 
 ## 2. Status kode saat ini
@@ -43,7 +44,10 @@ src/
   identification/ service.py (identify, decide)
   db/           schema.sql, pool.py, repository.py
 tests/          test_selector, test_quality, test_enrollment, test_enrollment_video,
-                test_identify, test_model_manager, test_subjects (69 tes, fake pipeline + fake repo, tanpa model/DB)
+                test_identify, test_model_manager, test_subjects, test_camera, test_benchmark_lfw
+                (98 tes, fake pipeline + fake repo, tanpa model/DB)
+  benchmark/    lfw.py (benchmark LFW: verify 1:1 + identify 1:N via DB; bukan tes pytest)
+bench/          lfw/ + cache/ di-gitignore; results/ (JSON/PNG) ikut git; results/vps = hasil VPS
 docs/           penjelasan.md (pendamping SRS), web-service.md (panduan tim web service),
                 konfirmasi.md (keputusan & usulan QR), benchmark-model.md
 ```
@@ -113,6 +117,19 @@ Dokumen lengkap: `docs/benchmark-model.md`.
 - **2 Des 2026:** `arcface_webface42m.onnx` sudah ada di `models/face_recognition/` lokal. Backbone diverifikasi dari graf ONNX: R50 = 53 Conv / 43,6 jt param, R100 = 103 Conv / 65,2 jt param, keduanya FP32, tanpa node normalisasi di graf (detail di `docs/benchmark-model.md` 2.1). Default `.env`/`config.py` masih R50.
 - **Rekomendasi R100**, menunggu evaluasi foto asli. Service VPS masih R50.
 
+**Benchmark LFW (3 Des 2026, detail `docs/benchmark-model.md` Bagian 4):**
+| | R50 | R100 |
+|---|---|---|
+| Verifikasi 10-fold | 99,70% | 99,83% |
+| EER | 0,33% | 0,27% |
+| 1:N match benar / no_match (thr 0,45) | 96,87% / 2,59% | 97,84% / 1,65% |
+| Unknown lolos (FPIR) | 0,39% @ thr ≥ 0,45 | 0,39% @ thr ≥ 0,35 |
+- Laptop dan VPS identik. `norm_type: insightface` R100 terkonfirmasi. pgvector = numpy exact (0 mismatch), query ±10 ms untuk 1.509 orang.
+- Kasus salah orang / unknown lolos yang tersisa kemungkinan besar label noise LFW (Sepp = Joseph Blatter, foto berdua), sama di kedua model dan tidak turun saat threshold naik.
+- R100 memberi ruang threshold lebih lebar (FPIR sudah minimum di 0,35). Threshold final tetap dari foto ESP32.
+- **Cara jalan di VPS:** folder terpisah `~/methics-face-bench` (rsync tanpa `.venv/.git/bench/models/.env`), venv `/opt/methics-face/.venv`, dataset diunduh langsung di VPS, DB terpisah `methics_face_bench` (`CREATE EXTENSION vector` via user `postgres`). Folder `models/` harus folder sendiri berisi symlink `face_detection/` + `face_recognition/` dan jalankan dengan `MODELS_DIR=models`. Kalau seluruh `models` di-symlink, cache OpenVINO milik root tidak bisa ditulis → diam-diam fallback ke ONNX Runtime.
+- `Settings` adalah **frozen dataclass** yang dibaca dari env saat import. Override (mis. `DATABASE_URL`, `INFERENCE_BACKEND`) harus di-set ke `os.environ` sebelum `import src.*`.
+
 **Rencana benchmark ujian:** akurasi (LFW / CFP-FP / AgeDB-30 + data sendiri: histogram genuine vs impostor, EER, rank-1, kasus kembar), efisiensi di VPS (latensi mean/p95, RAM, OpenVINO vs ORT, end-to-end `/identify`), model pembanding (MobileFaceNet, R50, R100, AdaFace IR-101, opsional FaceNet; detektor SCRFD 2.5G/10G, YOLO-FaceV2). Adil: detektor/aligner/foto sama, threshold per model pada FAR yang sama. Langkah: `tests/benchmark/` → R50 vs R100 → tetapkan model → kalibrasi threshold (pakai foto ESP32) → model lain.
 
 ## 4. Daftar pekerjaan (urut)
@@ -124,17 +141,16 @@ Dokumen lengkap: `docs/benchmark-model.md`.
 4. ✅ Identifikasi `/identify`, hapus `/embed`.
 5. ✅ Subject & sistem: `GET/DELETE /subjects/{nim}`, field `database` di `/health`, fix pembubaran grup kembar saat delete, hapus `app/routers/embed.py` (2 Des 2026).
 6. ✅ Docs: README, `.agents/rules/project.md`, `docs/penjelasan.md` (4.6, 4.7 baru, tabel endpoint, galat 404), `docs/web-service.md` (Bagian 7 baru `/subjects`, `/health.database`), `docs/benchmark-model.md` (verifikasi backbone).
-7. **Benchmark akurasi (berikutnya):** `tests/benchmark/` → R50 vs R100 dengan foto asli (cek juga `norm_type` R100) → tetapkan model → kalibrasi threshold. Belum ada foto teman sekelas/ESP32; tanyakan ke user.
-8. **Tes integrasi DB (disarankan):** jalankan `delete_subject`, `get_subject`, `ping` ke PostgreSQL asli (`docker compose ... up -d db`), terutama kasus hapus anggota kembar.
+7. **Benchmark akurasi (sedang berjalan):** ✅ `tests/benchmark/lfw.py` + LFW R50 vs R100 di laptop dan VPS (3 Des 2026; R100 unggul, `norm_type` terkonfirmasi). ⏳ Foto ESP32 asli (belum ada; tanyakan ke user) → tetapkan model → kalibrasi threshold. ⏳ Opsional: CFP-FP/AgeDB-30, script efisiensi, MobileFaceNet/AdaFace.
+8. **Tes integrasi DB (disarankan):** `replace_embeddings` + `search_nearest` + `get_twin_members` sudah teruji ke PostgreSQL asli lewat benchmark LFW di VPS. Sisa: `delete_subject`, `get_subject`, `ping`, terutama kasus hapus anggota kembar. Docker di laptop mati (butuh `sudo systemctl start docker`).
 9. **Opsional / menunggu keputusan:**
    - Kalibrasi threshold dengan foto/video ESP32 (script pengukur ukuran wajah, blur, pose). Mungkin ubah pengukuran blur ke resolusi asli.
-   - Kalau ESP32 dipakai untuk register: ESP32 hanya streaming JPEG/MJPEG, bukan file video → opsi `/register` menerima banyak JPEG (pakai `enroll_video` dengan iterator frame).
-   - Kalau SE pakai HP/webcam untuk register: opsi downscale + re-encode JPEG di server agar mirip ESP32 (mis. `ENROLL_DOWNSCALE_MAX_SIDE`, `ENROLL_JPEG_QUALITY`), default mati.
+   - ✅ Downscale register ke resolusi ESP32 (`CameraProfile`, 2 Des 2026). Framesize ESP32 = **VGA 640×480** (dikonfirmasi), sama dengan default. Masih belum diketahui: `jpeg_quality` ESP32; kalau perlu meniru kompresinya, nyalakan `ENROLL_JPEG_QUALITY`.
 
 ## 5. Belum diputuskan
 
 - Verifikasi **QR Code** untuk `ambiguous` (usulan user) dan `twin` (usulan asisten): masih didiskusikan tim. Detail + pertanyaan terbuka di `docs/konfirmasi.md`. Tidak mengubah methics-face.
-- Kamera untuk register (ESP32-CAM vs HP/webcam) — keputusan divisi SE.
+- `jpeg_quality` ESP32-CAM (opsional, untuk `ENROLL_JPEG_QUALITY`) — tanya divisi IoT.
 - Nilai threshold final (kalibrasi).
 - Model recognizer final: R50 atau R100.
 - Ukuran input SCRFD final (640 / 480 / 320). Perubahan `models_config.json` menunggu persetujuan user.

@@ -179,7 +179,8 @@ curl -X POST https://api.algorithmics.web.id/register \
 1. Hanya **satu orang** di tengah layar; orang lain boleh terlihat kecil di belakang.
 2. Durasi **5–15 detik**. Mahasiswa menghadap kamera, lalu **perlahan** menoleh ke kiri, kanan, sedikit ke atas, dan sedikit ke bawah.
 3. Cahaya cukup, wajah tidak tertutup (masker, topi menutupi mata).
-4. Jarak dan kamera **sebisa mungkin sama dengan saat absensi** (ESP32-CAM), agar akurasi absensi tetap bagus.
+4. Kamera boleh HP/webcam. methics-face otomatis **memperkecil video ke resolusi ESP32-CAM** (640×480) supaya mirip foto absensi, jadi tidak perlu merekam 4K; **720p atau 1080p sudah cukup** dan upload lebih cepat. Usahakan **jarak wajah ke kamera mirip saat absensi**.
+   - Karena diperkecil, wajah yang terlalu jauh bisa jadi terlalu kecil (`low_quality`). Wajah sebaiknya mengisi **minimal ±1/4 tinggi layar**.
 5. Wajah harus terlihat **sejak 2 detik pertama**; kalau belum ada wajah sampai detik ke-2, pendaftaran langsung dihentikan.
 
 ### Response (HTTP 200)
@@ -266,7 +267,7 @@ Alternatif kalau video tidak memungkinkan (misalnya kamera hanya bisa mengirim f
 | `confirm_twin_of` | teks | tidak | Sama seperti di `/register` |
 | `conf_threshold` | angka 0–1 | tidak | Biarkan kosong |
 
-Pose yang disarankan: depan, menoleh kiri (±30°), menoleh kanan (±30°), sedikit mendongak, sedikit menunduk, tersenyum.
+Pose yang disarankan: depan, menoleh kiri (±30°), menoleh kanan (±30°), sedikit mendongak, sedikit menunduk, tersenyum. Foto juga otomatis diperkecil ke resolusi ESP32-CAM, sama seperti video.
 
 ```bash
 curl -X POST https://api.algorithmics.web.id/register-image \

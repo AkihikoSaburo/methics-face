@@ -37,3 +37,6 @@ models/.cache/
 
 .antigravityignore
 .agents/
+# Benchmark datasets, cache embedding, hasil
+bench/cache/
+bench/lfw/
