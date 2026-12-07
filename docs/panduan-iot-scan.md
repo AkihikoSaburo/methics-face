@@ -4,7 +4,7 @@ Untuk: **Divisi IoT**. Dari: **Divisi Sistem Cerdas (methics-face)**. Tanggal: 7
 
 Dokumen ini menjelaskan apa yang perlu diubah di firmware supaya ESP32-CAM mengirim foto absensi **langsung ke methics-face**, termasuk dua pemeriksaan **liveness** (anti wajah di layar HP): **jarak ultrasonik** dan **pasangan foto tanpa/dengan flash**. Kontrak lengkap tiga pihak (IoT, methics-face, web service) ada di [`scan-flow.md`](scan-flow.md).
 
-> **Status server (8 Des 2026):** `POST /scans` di methics-face sudah menerima field `distance_cm` dan `flash` serta memakai format tanda tangan di dokumen ini (data uji Bagian 4 sudah lolos di server). Cek jarak dan cek flash sudah berjalan dalam **tahap 1 (mode catat)**: hasilnya hanya dicatat di log server dan **tidak menolak siapa pun** (lihat Bagian 6). Pengenalan wajah sudah memakai foto tanpa flash (`0`).
+> **Status server (8 Des 2026):** `POST /scans` di methics-face sudah menerima field `distance_cm` dan `flash` serta memakai format tanda tangan di dokumen ini (data uji Bagian 4 sudah lolos di server). Cek flash sudah berjalan dalam **tahap 1 (mode catat)**: hasilnya hanya dicatat di log server dan **tidak menolak siapa pun** (lihat Bagian 6). Pengenalan wajah sudah memakai foto tanpa flash (`0`). **Cek jarak sementara dimatikan** karena perangkat belum punya casing (lihat 6.1); `distance_cm` boleh dikirim `""` untuk sekarang.
 
 ---
 
@@ -265,6 +265,8 @@ Catatan: format error ping (`error.code`) berbeda dari `/scans` (`detail`).
 Ancaman yang ingin dicegah: orang lain menyodorkan **HP berisi foto/video wajah** mahasiswa untuk titip absen. Kami memakai dua pemeriksaan yang memanfaatkan hardware yang sudah ada. Keduanya dihitung di **server**; tugas firmware adalah **mengambil data dengan benar**.
 
 ### 6.1 Jarak ultrasonik vs ukuran wajah
+
+> **Status (8 Des 2026): dimatikan sementara.** Perangkat belum punya casing, jadi wajah sulit diposisikan tepat di depan sensor ultrasonik. Firmware boleh mengirim `distance_cm` = `""` (tetap ikut tanda tangan sebagai baris kosong). Kalau angka jarak tetap dikirim, server hanya mencatatnya. Cek ini diaktifkan lagi setelah casing jadi dan kamera + HC-SR04 terpasang sejajar.
 
 **Prinsip.** Kamera fokus tetap, jadi ukuran wajah di foto berbanding terbalik dengan jarak. Jarak antar mata orang dewasa hampir sama (±6–7 cm). Di 30 cm, wajah asli menghasilkan jarak antar mata sekitar ±100 px di foto VGA. Wajah di layar HP **jauh lebih kecil dari wajah asli**, jadi di 30 cm hanya ±30–50 px. Supaya terlihat sebesar wajah asli, HP harus didekatkan ke ±10–15 cm, dan ultrasonik akan membaca jarak sedekat itu. Server membandingkan ukuran wajah di foto dengan `distance_cm`; kalau tidak cocok, kemungkinan besar bukan wajah asli.
 

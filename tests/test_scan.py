@@ -588,6 +588,16 @@ def test_distance_check_off_without_focal_length():
     assert r.distance == "skipped" and r.eye_px is not None and r.eye_cm is None
 
 
+def test_distance_check_can_be_switched_off():
+    off = dataclasses.replace(LCFG, distance_enabled=False)
+    off_img = _face_img(70)
+    on_img = np.clip(off_img.astype(np.float32) * 1.7, 0, 254).astype(np.uint8)
+    # 12 cm would fail the distance check; switched off it is skipped but still measured
+    r = assess_liveness([_ff(0, off_img), _ff(1, on_img)], "01", 12.0, off)
+    assert r.distance == "skipped" and r.eye_cm is not None
+    assert r.flash == "pass" and r.overall == "pass"
+
+
 def test_distance_uses_no_flash_frames():
     faces = [_ff(0, _face_img(80)), _ff(1, _face_img(140), lmk=False)]
     r = assess_liveness(faces, "01", 30.0, LCFG)

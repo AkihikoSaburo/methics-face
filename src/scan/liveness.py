@@ -13,7 +13,10 @@ Thresholds are placeholders until calibrated with real ESP32-CAM photos.
    own light behind glass: it barely brightens and the LED shows as a small
    saturated glare spot.
 
-Each check is "pass", "fail" or "skipped" (missing input). Overall: "fail" if any
+The distance check can be switched off (LIVENESS_DISTANCE_ENABLED=false, the
+default for now): its numbers are still logged, the verdict is "skipped".
+
+Each check is "pass", "fail" or "skipped" (switched off or missing input). Overall: "fail" if any
 check failed, "pass" if at least one passed and none failed, else "unknown".
 """
 
@@ -43,6 +46,7 @@ class LivenessConfig:
     eye_cm_max: float = 8.0
     flash_min_gain: float = 1.15     # face brightness flash / no flash
     flash_max_glare: float = 0.02    # extra share of saturated face pixels with flash
+    distance_enabled: bool = True    # False: distance numbers logged, verdict "skipped"
 
     @classmethod
     def from_settings(cls) -> "LivenessConfig":
@@ -52,6 +56,7 @@ class LivenessConfig:
             eye_cm_max=settings.liveness_eye_cm_max,
             flash_min_gain=settings.liveness_flash_min_gain,
             flash_max_glare=settings.liveness_flash_max_glare,
+            distance_enabled=settings.liveness_distance_enabled,
         )
 
 
@@ -109,6 +114,8 @@ def distance_check(faces: Sequence[FaceFrame], distance_cm: Optional[float],
     if distance_cm is None or distance_cm <= 0 or cfg.focal_px <= 0:
         return "skipped", eye_px, None
     eye_cm = eye_px * distance_cm / cfg.focal_px
+    if not cfg.distance_enabled:
+        return "skipped", eye_px, eye_cm
     ok = cfg.eye_cm_min <= eye_cm <= cfg.eye_cm_max
     return ("pass" if ok else "fail"), eye_px, eye_cm
 

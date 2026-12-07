@@ -143,6 +143,11 @@ class Settings:
 
     # Liveness (src/scan/liveness.py). Report-only: results are logged, scans are
     # never rejected. Placeholders until calibrated with real ESP32-CAM photos.
+    # Distance check off by default (8 Des 2026): the device has no case yet, so the
+    # face cannot be placed reliably in front of the ultrasonic sensor. When off, the
+    # numbers are still logged but the verdict is always "skipped".
+    liveness_distance_enabled: bool = os.getenv(
+        "LIVENESS_DISTANCE_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
     liveness_focal_px: float = float(os.getenv("LIVENESS_FOCAL_PX", "480"))  # 0 = no distance check
     liveness_eye_cm_min: float = float(os.getenv("LIVENESS_EYE_CM_MIN", "5.0"))
     liveness_eye_cm_max: float = float(os.getenv("LIVENESS_EYE_CM_MAX", "8.0"))
