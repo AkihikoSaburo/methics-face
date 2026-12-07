@@ -110,7 +110,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db
 Koneksi diatur lewat `POSTGRES_HOST/PORT/DB/USER/PASSWORD/SSLMODE` atau `DATABASE_URL` (lihat `.env.example`).
 
 ### Konfigurasi Autentikasi (Bearer Token):
-API ini menggunakan autentikasi **Bearer Token** untuk mengamankan seluruh endpoint (kecuali `/health` dan `/scans`). `POST /scans` dipanggil langsung oleh ESP32-CAM dan memakai tanda tangan HMAC dengan `DEVICE_SECRET` (lihat `docs/scan-flow.md`).
+API ini menggunakan autentikasi **Bearer Token** untuk mengamankan seluruh endpoint (kecuali `/health`, `/scans`, dan `/devices/ping`). `POST /scans` dan `POST /devices/ping` dipanggil langsung oleh ESP32-CAM dan memakai tanda tangan HMAC dengan `DEVICE_SECRET` (lihat `docs/scan-flow.md`).
 
 1. Buat token aman:
    ```bash
@@ -149,6 +149,7 @@ Dokumentasi interaktif Swagger UI tersedia di: `http://localhost:8000/docs` (kli
 | `/models/download` | POST | Bearer Token | Mengunduh model tertentu dari Hugging Face ke disk server |
 | `/models/switch` | POST | Bearer Token | Mengganti model deteksi atau recognizer yang sedang aktif di RAM secara instan |
 | `/scans` | POST | HMAC perangkat (`DEVICE_SECRET`) | Scan absensi dari ESP32-CAM: `accepted`/`retake`, hasil dikirim ke web service di latar belakang |
+| `/devices/ping` | POST | HMAC perangkat (`DEVICE_SECRET`) | Cek koneksi perangkat (secret + jam), menyimpan `last_seen` |
 | `/identify` | POST | Bearer Token | Absensi: identifikasi 1:N, mengembalikan NIM + status (`match`/`twin`/`ambiguous`/`no_match`) |
 | `/register` | POST | Bearer Token | Pendaftaran wajah dari video pendek, disimpan ke database |
 | `/register-image` | POST | Bearer Token | Pendaftaran wajah dari 1–6 foto (fail-fast), disimpan ke database |

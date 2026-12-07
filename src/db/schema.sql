@@ -51,3 +51,10 @@ CREATE TABLE IF NOT EXISTS scan_outbox (
 
 CREATE INDEX IF NOT EXISTS idx_scan_outbox_due
     ON scan_outbox (next_attempt_at) WHERE state = 'pending';
+
+-- Last successful POST /devices/ping per device (no device registry yet:
+-- a row is created on the first ping of a device allowed by DEVICE_IDS).
+CREATE TABLE IF NOT EXISTS device_status (
+    device_id  VARCHAR(40) PRIMARY KEY,
+    last_seen  TIMESTAMPTZ NOT NULL
+);

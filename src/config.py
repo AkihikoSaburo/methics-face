@@ -130,6 +130,11 @@ class Settings:
     # Attendance scans from IoT devices (POST /scans, docs/scan-flow.md)
     # Shared HMAC key of all devices; empty => /scans rejects everything (fail-closed).
     device_secret: str = os.getenv("DEVICE_SECRET", "")
+    # Optional allowlist "ESP32-CAM-A1,ESP32-CAM-A2"; empty => any device_id is accepted.
+    # Unknown devices get 403 unknown_device on /scans and /devices/ping.
+    device_ids: tuple = tuple(
+        d.strip() for d in os.getenv("DEVICE_IDS", "").split(",") if d.strip()
+    )
     device_timestamp_tolerance: int = int(os.getenv("DEVICE_TIMESTAMP_TOLERANCE", "300"))  # seconds
     scan_max_images: int = int(os.getenv("SCAN_MAX_IMAGES", "4"))
     scan_max_image_kb: int = int(os.getenv("SCAN_MAX_IMAGE_KB", "300"))

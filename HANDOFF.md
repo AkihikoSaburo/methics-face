@@ -2,7 +2,7 @@
 
 Catatan serah-terima untuk sesi berikutnya. Baca ini + `.agents/rules/project.md` sebelum mulai.
 
-> Terakhir diperbarui: 7 Desember 2026. Fitur sampai benchmark LFW sudah di-commit (`e6af4cb`). **`POST /scans` + outbox + worker pengiriman ke web service sudah diimplementasikan (7 Des 2026), 181 tes lolos, belum di-commit dan belum di-deploy.** Liveness (jarak + pasangan flash) sudah ada dalam **mode catat** (hanya log, 8 Des 2026). Kontrak alur ada di `docs/scan-flow.md`. **Berikutnya:** deploy + uji SQL outbox di PostgreSQL asli (Bagian 4, langkah 1).
+> Terakhir diperbarui: 7 Desember 2026. Fitur sampai benchmark LFW sudah di-commit (`e6af4cb`). **`POST /scans` + outbox + worker pengiriman ke web service sudah diimplementasikan (7 Des 2026), 192 tes lolos, belum di-commit dan belum di-deploy.** Liveness (jarak + pasangan flash) sudah ada dalam **mode catat** (hanya log, 8 Des 2026). Kontrak alur ada di `docs/scan-flow.md`. **Berikutnya:** deploy + uji SQL outbox di PostgreSQL asli (Bagian 4, langkah 1).
 
 ## 0. Mulai dari sini
 
@@ -43,7 +43,7 @@ src/
   identification/ service.py (identify, identify_embedding, decide)
   scan/         auth.py (HMAC), service.py (cek kualitas + identifikasi), delivery.py (worker kirim)
   db/           schema.sql, pool.py, repository.py, outbox.py
-tests/          168 tes pytest (fake pipeline + fake repo, tanpa model/DB)
+tests/          192 tes pytest (fake pipeline + fake repo, tanpa model/DB)
   benchmark/    lfw.py (benchmark LFW, bukan tes pytest)
 bench/results/  hasil benchmark (JSON); bench/lfw dan bench/cache di-gitignore
 docs/           penjelasan.md (pendamping SRS), web-service.md (panduan web service),
@@ -91,6 +91,7 @@ docs/           penjelasan.md (pendamping SRS), web-service.md (panduan web serv
   - `DEVICE_SECRET` kosong → `503 device_auth_not_configured`. `FACE_RESULTS_URL` kosong → worker tidak jalan, hasil tetap di outbox.
   - Env baru: `DEVICE_SECRET`, `DEVICE_TIMESTAMP_TOLERANCE`, `SCAN_MAX_IMAGES`, `SCAN_MAX_IMAGE_KB` (300), `FACE_RESULTS_URL` (URL lengkap), `FACE_RESULTS_TOKEN`, `FACE_RESULTS_TIMEOUT`, `FACE_RESULTS_MAX_AGE_HOURS`.
   - Pengiriman pakai `urllib` (tanpa dependensi baru).
+- **`POST /devices/ping`** (8 Des 2026, diminta user, kontrak diadaptasi dari format web service): HMAC atas `timestamp\ndevice_id\nping`, tanpa body; replay cache sendiri. 200 `{status, device_id, last_seen, message}` + upsert `device_status(device_id, last_seen)`. Error `{"error": {code, message}}`: 401 (kode auth asli, bukan `invalid_token`; secret kosong juga 401 `device_auth_not_configured`), 403 `unknown_device`, 500 `database_error`. Karena belum ada registri perangkat, 403 memakai allowlist env **`DEVICE_IDS`** (kosong = semua diterima; berlaku juga untuk `/scans`). Baris `device_status` dibuat saat ping pertama. `/scans` belum memperbarui `last_seen`.
 
 ## 3c. Deployment, model, dan benchmark
 

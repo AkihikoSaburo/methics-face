@@ -138,6 +138,14 @@ class EnrollmentResponse(BaseModel):
     processing_time_ms: float
 
 
+class PingResponse(BaseModel):
+    """Result of POST /devices/ping."""
+    status: Literal["ok"]
+    device_id: str
+    last_seen: str = Field(..., description="Server time of this ping, RFC 3339 UTC")
+    message: str
+
+
 class ScanResponse(BaseModel):
     """Result of POST /scans (quality gate). Identification is sent to the web service."""
     status: Literal["accepted", "retake"]

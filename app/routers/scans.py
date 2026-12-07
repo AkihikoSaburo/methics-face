@@ -64,6 +64,7 @@ def parse_captured_at(value: str) -> datetime:
         400: {"description": "Missing/invalid fields, no photo, too many photos, bad captured_at, "
                              "bad distance_cm, flash not one 0/1 per image"},
         401: {"description": "`invalid_signature`, `timestamp_out_of_range` or `replayed_request`"},
+        403: {"description": "`unknown_device` (device_id not in DEVICE_IDS)"},
         413: {"description": "`file_too_large`"},
         503: {"description": "`service_unavailable` (models/database) or `device_auth_not_configured`"},
     },
@@ -110,6 +111,9 @@ def create_scan(
     except DeviceAuthError as exc:
         logger.info("Rejected /scans from %r: %s", x_device_id, exc.code)
         raise HTTPException(401, exc.code)
+    if settings.device_ids and x_device_id not in settings.device_ids:
+        logger.info("Rejected /scans from unknown device %r", x_device_id)
+        raise HTTPException(403, "unknown_device")
 
     captured = parse_captured_at(captured_at)
     distance = parse_distance_cm(distance_cm)

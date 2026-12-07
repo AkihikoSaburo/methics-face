@@ -7,6 +7,7 @@ Designed as a microservice backend for an attendance system.
 
 Endpoints:
   POST /scans            — Attendance scan from an IoT camera (HMAC-signed, accepted/retake)
+  POST /devices/ping     — IoT connectivity check (HMAC-signed), stores last_seen
   POST /identify         — Identify the student in an attendance photo (1:N, returns NIM + status)
   POST /register         — Enroll a NIM from a short video into the service DB
   POST /register-image   — Enroll a NIM from 1-6 photos into the service DB (fail-fast)
@@ -31,7 +32,7 @@ from src.enrollment import EnrollmentConfig
 from src.scan import start_worker, stop_worker
 
 from . import deps
-from .routers import identify, models, register, scans, subjects, system
+from .routers import devices, identify, models, register, scans, subjects, system
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,7 @@ app.add_middleware(
 app.include_router(system.router)
 app.include_router(models.router)
 app.include_router(scans.router)
+app.include_router(devices.router)
 app.include_router(identify.router)
 app.include_router(register.router)
 app.include_router(subjects.router)

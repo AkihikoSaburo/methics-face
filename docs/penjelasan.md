@@ -432,6 +432,7 @@ sequenceDiagram
 | **GET** | `/health` | Publik | Pemeriksaan status, model aktif, runtime inferensi, dan koneksi basis data | - | `application/json` |
 | **GET** | `/subjects/{nim}` | Bearer Token | Informasi pendaftaran wajah sebuah NIM (tanpa vektor) | `nim` (path) | `application/json` |
 | **DELETE** | `/subjects/{nim}` | Bearer Token | Menghapus NIM beserta seluruh embedding-nya | `nim` (path) | `application/json` |
+| **POST** | `/devices/ping` | HMAC perangkat | Cek koneksi perangkat: tanda tangan atas `timestamp\ndevice_id\nping`, menyimpan `last_seen` di tabel `device_status`. Error berformat `{"error": {"code", "message"}}` | header `X-Device-*` | `application/json` |
 | **POST** | `/scans` | HMAC perangkat | Scan presensi dari ESP32-CAM: cek kualitas (`accepted`/`retake`), identifikasi, kirim hasil ke web service | `captured_at`, `image` (file, 1–4), header `X-Device-*` | `application/json` |
 | **POST** | `/identify` | Bearer Token | Identifikasi 1:N mahasiswa pada foto presensi; mengembalikan NIM dan status | `image` (file), `conf_threshold` (form) | `application/json` |
 | **POST** | `/register` | Bearer Token | Pendaftaran wajah dari video, disimpan ke basis data | `nim`, `video` (file), `confirm_twin_of`, `conf_threshold` (form) | `application/json` |
@@ -481,6 +482,7 @@ Seluruh nilai berikut masih bersifat usulan dan akan dikalibrasi dengan data asl
 | Variabel Lingkungan | Nilai Default | Keterangan |
 | :--- | :--- | :--- |
 | `DEVICE_SECRET` | (kosong) | Kunci HMAC bersama seluruh perangkat; kosong berarti `/scans` menolak semua permintaan. |
+| `DEVICE_IDS` | (kosong) | Daftar `device_id` yang diizinkan, dipisah koma; kosong berarti semua diterima. Selain itu `403 unknown_device`. |
 | `DEVICE_TIMESTAMP_TOLERANCE` | `300` | Selisih maksimum (detik) jam perangkat terhadap jam server. |
 | `SCAN_MAX_IMAGES` / `SCAN_MAX_IMAGE_KB` | `4` / `300` | Jumlah dan ukuran maksimum foto per scan. |
 | `SCAN_EMBED_FRAMES` | `2` | Jumlah maksimum foto terbaik yang diproses ArcFace per scan. |

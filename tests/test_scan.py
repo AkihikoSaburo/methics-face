@@ -635,3 +635,11 @@ def test_api_writes_liveness_log_line(api, caplog):
     lines = [m for m in caplog.messages if m.startswith("Liveness scan=")]
     assert len(lines) == 1
     assert "distance_cm=28.4" in lines[0] and "flash_pairs=1" in lines[0]
+
+
+def test_api_unknown_device_is_403_when_allowlist_set(api, monkeypatch):
+    monkeypatch.setattr(scans, "settings",
+                        dataclasses.replace(scans.settings, device_ids=("ESP32-CAM-A1",)))
+    assert _post(api[0], [SHARP]).status_code == 200
+    r = _post(api[0], [SHARP], device="ESP32-CAM-Z9")
+    assert r.status_code == 403 and r.json()["detail"] == "unknown_device"

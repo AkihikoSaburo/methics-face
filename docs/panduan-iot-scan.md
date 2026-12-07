@@ -206,10 +206,57 @@ Kalau firmware menghasilkan dua nilai terakhir yang sama persis, implementasi HM
 | 401 | `invalid_signature` | Tanda tangan salah atau header `X-Device-*` tidak ada | Cek secret dan `string_to_sign` (pakai data uji Bagian 4) |
 | 401 | `timestamp_out_of_range` | Jam perangkat beda > 5 menit dari server | Sinkronkan NTP, kirim ulang dengan timestamp baru |
 | 401 | `replayed_request` | Tanda tangan yang sama dikirim dua kali | Kirim ulang dengan timestamp baru |
+| 403 | `unknown_device` | `device_id` tidak ada di daftar perangkat server (hanya bila daftar diisi) | Minta Divisi Sistem Cerdas mendaftarkan `device_id` |
 | 413 | `file_too_large` | Foto > 300 KB | Naikkan angka `jpeg_quality` (= kualitas lebih rendah) |
 | 503 | `service_unavailable` / `device_auth_not_configured` | Server belum siap / secret belum diisi di server | Tampilkan "Layanan wajah tidak aktif", coba lagi beberapa detik kemudian |
 
 Timeout klien yang disarankan untuk `/scans`: **10 detik** (server ±1 dtk + upload 4 foto lewat WiFi yang lemah).
+
+### Ping ke server: `POST /devices/ping`
+
+Untuk mengecek bahwa perangkat bisa menjangkau methics-face, secret-nya benar, dan jamnya sinkron, misalnya saat boot setelah NTP atau secara berkala. Server menyimpan waktu ping terakhir (`last_seen`) per perangkat.
+
+```
+POST https://api.algorithmics.web.id/devices/ping
+X-Device-Id:        ESP32-CAM-A1
+X-Device-Timestamp: 1796457662
+X-Device-Signature: hex(HMAC-SHA256(DEVICE_SECRET, string_to_sign))
+
+string_to_sign = timestamp + "\n" + device_id + "\n" + "ping"
+```
+
+Tanpa body. Header dan aturan sama seperti `/scans` (kunci = string secret apa adanya, toleransi jam ±5 menit, tanda tangan tidak boleh dipakai dua kali). Bedanya hanya `string_to_sign`, yang diakhiri teks tetap `ping`.
+
+Data uji: secret, timestamp, dan device_id sama dengan data uji Bagian 4 → signature `7da620a76821f72804c63ac97f0888d202911ca3e1032a879a38839e7c467923`.
+
+**200 OK:**
+```json
+{
+  "status": "ok",
+  "device_id": "ESP32-CAM-A1",
+  "last_seen": "2026-12-08T10:15:30Z",
+  "message": "Perangkat berhasil terhubung dan status aktif."
+}
+```
+`last_seen` adalah jam server (UTC); bisa dipakai untuk mengecek jam perangkat.
+
+**Error** (format `{"error": {"code", "message"}}`):
+
+| HTTP | `code` | Arti |
+|---|---|---|
+| 401 | `invalid_signature` | Tanda tangan salah atau header `X-Device-*` tidak ada |
+| 401 | `timestamp_out_of_range` | Jam perangkat beda > 5 menit dari server |
+| 401 | `replayed_request` | Tanda tangan yang sama dikirim dua kali |
+| 401 | `device_auth_not_configured` | `DEVICE_SECRET` belum diisi di server |
+| 403 | `unknown_device` | `device_id` tidak ada di daftar perangkat server (hanya bila daftar diisi) |
+| 500 | `database_error` | Gagal menyimpan `last_seen` |
+
+Contoh:
+```json
+{ "error": { "code": "unknown_device", "message": "Perangkat tidak terdaftar." } }
+```
+
+Catatan: format error ping (`error.code`) berbeda dari `/scans` (`detail`).
 
 ---
 
@@ -287,6 +334,7 @@ Set B juga dipakai untuk kalibrasi ambang kualitas dan pengenalan (sebelumnya su
 - [ ] Header `X-Device-Id`, `X-Device-Timestamp`, `X-Device-Signature` sesuai Bagian 4; lolos data uji
 - [ ] `DEVICE_SECRET` dan `device_id` disimpan di NVS lewat mode setup
 - [ ] NTP tersinkron sebelum scan pertama
+- [ ] (Opsional) `POST /devices/ping` saat boot / berkala; lolos data uji ping
 - [ ] Burst `0101` dengan exposure/gain/white balance terkunci dan frame basi dibuang
 - [ ] `distance_cm` = median HC-SR04 saat burst, diteruskan dari DevKit ke CAM
 - [ ] Tangani `retake` (tampilkan `message`), `accepted` (polling web service), error 401/413/503
