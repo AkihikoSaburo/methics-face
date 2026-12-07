@@ -239,6 +239,22 @@ def test_single_embedded_frame_skips_consistency():
     assert r.status == "accepted" and r.frames_used == 1 and pipe.embed_calls == 1
 
 
+def test_no_flash_frames_are_preferred():
+    pipe = FakeScanPipeline([[CENTER]] * 4, [_near(PERSON_A) for _ in range(2)],
+                            scores_per_frame=[0.6, 0.95, 0.7, 0.9])
+    r = check_frames(pipe, [SHARP] * 4, CFG, flash="0101")
+    assert r.status == "accepted" and r.frames_used == 2
+    assert pipe.embedded_scores == [0.7, 0.6]  # frames 1 and 3 (flash 0), best first
+    assert [f.index for f in r.faces] == [0, 1, 2, 3]
+
+
+def test_flash_frames_are_fallback_when_no_flash_frames_fail():
+    pipe = FakeScanPipeline([[], [CENTER], [], [CENTER]], [_near(PERSON_A) for _ in range(2)],
+                            scores_per_frame=[0.9, 0.8, 0.9, 0.85])
+    r = check_frames(pipe, [SHARP] * 4, CFG, flash="0101")
+    assert r.status == "accepted" and pipe.embedded_scores == [0.85, 0.8]
+
+
 def test_bad_frames_are_skipped_if_one_passes():
     pipe = FakeScanPipeline([[], [CENTER], [SMALL], [LEFT, RIGHT]], [_near(PERSON_A)])
     r = check_frames(pipe, [SHARP] * 4, CFG)
@@ -362,7 +378,8 @@ def test_api_accepted(api):
     r = _post(client, [SHARP] * 2)
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] == "accepted" and body["frames_used"] == 2
+    # flash "01": only the no-flash frame is used for recognition
+    assert body["status"] == "accepted" and body["frames_used"] == 1
     assert set(body) == {"status", "scan_id", "frames_used"}
     assert outbox.rows[body["scan_id"]]["payload"]["nim"] == "A"
 
@@ -521,3 +538,100 @@ def test_worker_gives_up_after_max_age():
 def test_http_send_never_raises_on_connection_error():
     r = delivery.http_send("http://127.0.0.1:9/face-results", "t", {"a": 1}, timeout=1)
     assert r.verdict == "retry"
+
+
+# ---------------------------------------------------------------------------
+# liveness (report-only)
+# ---------------------------------------------------------------------------
+from src.scan.liveness import (FaceFrame, LivenessConfig, assess_liveness,  # noqa: E402
+                               eye_distance_px)
+
+LCFG = LivenessConfig(focal_px=300.0, eye_cm_min=5.0, eye_cm_max=8.0,
+                      flash_min_gain=1.15, flash_max_glare=0.02)
+_BOX = np.array(CENTER, dtype=np.float32)
+_EYE_PX = float(np.linalg.norm(_landmarks(CENTER)[1] - _landmarks(CENTER)[0]))  # ~62.9 px
+
+
+def _face_img(level: float, glare: float = 0.0) -> np.ndarray:
+    """Textured gray image; ``glare`` = share of the face box set to 255."""
+    base = np.clip(RNG.normal(level, 10, (480, 640)), 0, 254).astype(np.uint8)
+    if glare:
+        x1, y1, x2, y2 = (int(v) for v in CENTER)
+        rows = int((y2 - y1) * glare)
+        base[y1:y1 + rows, x1:x2] = 255
+    return cv2.cvtColor(base, cv2.COLOR_GRAY2BGR)
+
+
+def _ff(i, img, yaw=0.0, lmk=True):
+    return FaceFrame(i, img, _BOX, _landmarks(CENTER) if lmk else None, yaw)
+
+
+def test_eye_distance_is_corrected_for_yaw():
+    lmk = _landmarks(CENTER)
+    assert abs(eye_distance_px(lmk) - _EYE_PX) < 1e-6
+    assert abs(eye_distance_px(lmk, yaw=60.0) - 2 * _EYE_PX) < 1e-6
+    assert abs(eye_distance_px(lmk, yaw=80.0) - 2 * _EYE_PX) < 1e-6  # capped
+
+
+@pytest.mark.parametrize("dist,verdict", [(30.0, "pass"), (12.0, "fail"), (None, "skipped")])
+def test_distance_check(dist, verdict):
+    r = assess_liveness([_ff(0, _face_img(80))], "0", dist, LCFG)
+    assert r.distance == verdict and r.flash == "skipped"
+    if dist == 30.0:
+        assert abs(r.eye_cm - _EYE_PX * 30 / 300) < 1e-6  # ~6.3 cm
+    assert r.overall == {"pass": "pass", "fail": "fail", "skipped": "unknown"}[verdict]
+
+
+def test_distance_check_off_without_focal_length():
+    r = assess_liveness([_ff(0, _face_img(80))], "0", 30.0,
+                        dataclasses.replace(LCFG, focal_px=0))
+    assert r.distance == "skipped" and r.eye_px is not None and r.eye_cm is None
+
+
+def test_distance_uses_no_flash_frames():
+    faces = [_ff(0, _face_img(80)), _ff(1, _face_img(140), lmk=False)]
+    r = assess_liveness(faces, "01", 30.0, LCFG)
+    assert r.distance == "pass"
+
+
+def test_real_face_brightens_with_flash():
+    off = _face_img(70)
+    on = np.clip(off.astype(np.float32) * 1.7, 0, 254).astype(np.uint8)
+    r = assess_liveness([_ff(0, off), _ff(1, on)], "01", None, LCFG)
+    assert r.flash == "pass" and r.flash_pairs == 1 and r.flash_gain > 1.5
+    assert r.flash_glare == 0.0 and r.overall == "pass"
+
+
+def test_screen_gets_glare_but_no_brightening():
+    r = assess_liveness([_ff(0, _face_img(120)), _ff(1, _face_img(120, glare=0.08))],
+                        "01", None, LCFG)
+    assert r.flash == "fail" and r.flash_gain < 1.15 and r.flash_glare > 0.05
+    assert r.overall == "fail"
+
+
+def test_flash_pairs_need_a_face_in_both_frames():
+    off, on = _face_img(70), _face_img(130)
+    r = assess_liveness([_ff(0, off), _ff(1, on), _ff(2, off)], "0101", None, LCFG)
+    assert r.flash_pairs == 1  # frame 3 has no face
+    assert assess_liveness([_ff(0, off), _ff(1, off)], "00", None, LCFG).flash == "skipped"
+
+
+def test_liveness_fail_still_accepts_and_is_not_sent():
+    outbox = FakeOutbox()
+    repo = FakeRepo(stored={"A": [_near(PERSON_A) for _ in range(3)]})
+    pipe = FakeScanPipeline([[CENTER]] * 2, [_near(PERSON_A)])
+    out = process_scan(pipe, [SHARP] * 2, "ESP32-CAM-A1", datetime.now(timezone.utc), cfg=CFG,
+                       repo=repo, outbox=outbox, flash="01", distance_cm=12.0,
+                       liveness_cfg=LCFG)
+    assert out.status == "accepted" and out.liveness.distance == "fail"
+    assert "liveness" not in outbox.rows[out.scan_id]["payload"]
+
+
+def test_api_writes_liveness_log_line(api, caplog):
+    import logging
+    with caplog.at_level(logging.INFO, logger=scans.logger.name):
+        r = _post(api[0], [SHARP] * 2, dist="28.4", flash="01")
+    assert r.status_code == 200 and r.json()["status"] == "accepted"
+    lines = [m for m in caplog.messages if m.startswith("Liveness scan=")]
+    assert len(lines) == 1
+    assert "distance_cm=28.4" in lines[0] and "flash_pairs=1" in lines[0]

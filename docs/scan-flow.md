@@ -345,5 +345,5 @@ Setelah QR dipindai di HP, layar perlu tahu hasil akhirnya. Usulan: IoT melanjut
 | 4 | Batas pengiriman ulang 24 jam, dan apakah scan yang terlambat masih dianggap sah | Web service |
 | 5 | Format isi QR dan masa berlakunya | Web service + IoT |
 | 6 | Yang melakukan polling: ESP32-CAM (punya `scan_id`) atau DevKit | IoT |
-| 7 | Liveness (anti foto/layar HP) belum ada di methics-face; apakah diterima untuk tahap ini | Semua |
+| 7 | Liveness (jarak + flash) sudah ada dalam mode catat (hanya log, tidak menolak). Kapan mulai menolak, dan dengan `retake` atau QR | Semua |
 | 8 | Secret per perangkat + API pendaftaran perangkat (ditunda; sekarang satu `DEVICE_SECRET` bersama) | Sistem Cerdas + IoT |

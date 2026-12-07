@@ -387,6 +387,8 @@ Endpoint ini dipanggil langsung oleh **ESP32-CAM**, bukan oleh web service. Kont
 - Apabila tidak ada foto yang lolos, respons berupa `{"status": "retake", "reason", "message"}`. Alasan diambil dari foto yang paling mendekati lolos dengan urutan `invalid_image` → `no_face` → `multiple_faces` → `too_far` → `blurry` → `bad_pose`.
 - ArcFace hanya dijalankan pada maksimal `SCAN_EMBED_FRAMES` (bawaan 2) foto terbaik yang lolos, diurutkan berdasarkan skor deteksi × ketajaman. Keempat foto diambil secara beruntun sehingga hampir identik; embedding tambahan memberi manfaat kecil, sedangkan setiap eksekusi ArcFace memerlukan ±130 ms (R50) hingga ±245 ms (R100) pada VPS. Apabila dua foto dipakai dan keduanya tidak berasal dari orang yang sama (`ENROLL_CONSISTENCY_THRESHOLD`), respons berupa `retake` dengan alasan `inconsistent_identity`.
 
+- Apabila field `flash` menandai foto dengan flash (`1`), ArcFace hanya dijalankan pada foto tanpa flash (`0`) yang lolos, karena foto pendaftaran diambil tanpa flash. Foto dengan flash baru dipakai apabila tidak ada foto tanpa flash yang lolos.
+
 #### 3. Identifikasi dan Penyimpanan Hasil:
 - Rata-rata embedding foto yang dipakai (dinormalisasi $L_2$) dicari di basis data dan diputuskan dengan logika yang sama seperti `/identify` (`match`, `twin`, `ambiguous`, `no_match`). Langkah ini hanya memerlukan satu kueri basis data.
 - Hasil disimpan pada tabel `scan_outbox` dengan `scan_id` (UUID) baru, lalu respons `{"status": "accepted", "scan_id", "frames_used"}` dikirim ke perangkat. Hasil identifikasi tidak dikirim ke perangkat.
@@ -397,6 +399,12 @@ Endpoint ini dipanggil langsung oleh **ESP32-CAM**, bukan oleh web service. Kont
 - Respons `2xx` atau `409` menandai hasil terkirim. Respons `4xx` lainnya menandai hasil gagal permanen. Respons `5xx`, *timeout* (`FACE_RESULTS_TIMEOUT`), atau galat koneksi menjadwalkan pengiriman ulang setelah 2 detik, 10 detik, 30 detik, 2 menit, 5 menit, lalu setiap 10 menit hingga `FACE_RESULTS_MAX_AGE_HOURS` (bawaan 24 jam) sejak hasil dibuat.
 - Baris diambil dengan mekanisme *lease* (`FOR UPDATE SKIP LOCKED`), sehingga satu hasil tidak dikirim bersamaan oleh dua *worker*, dan hasil tidak hilang apabila layanan berhenti di tengah pengiriman.
 - Apabila `FACE_RESULTS_URL` kosong, hasil tetap disimpan tetapi tidak dikirim.
+
+#### 5. Liveness (Mode Catat):
+Untuk scan yang diterima, `src/scan/liveness.py` menghitung dua sinyal anti wajah di layar ponsel. Hasilnya hanya ditulis ke log (`Liveness scan=...`) dan **tidak memengaruhi respons maupun data yang dikirim ke web service**. Ambang masih perkiraan dan akan dikalibrasi dengan foto ESP32-CAM asli.
+- **Jarak:** kamera berfokus tetap, sehingga ukuran fisik jarak antar mata = jarak antar mata di foto (piksel, dikoreksi sudut yaw) × `distance_cm` / `LIVENESS_FOCAL_PX`. Wajah asli menghasilkan ±6–7 cm (lolos bila `LIVENESS_EYE_CM_MIN`–`LIVENESS_EYE_CM_MAX`), sedangkan wajah di layar ponsel jauh lebih kecil. Dihitung dari foto tanpa flash.
+- **Flash:** untuk setiap pasangan foto berurutan tanpa flash (`0`) lalu dengan flash (`1`), dihitung rasio kecerahan area wajah dan tambahan porsi piksel jenuh (silau). Wajah asli memantulkan cahaya secara difus sehingga jelas lebih terang; layar ponsel hampir tidak bertambah terang dan hanya muncul titik silau pada kaca. Lolos bila rasio ≥ `LIVENESS_FLASH_MIN_GAIN` dan silau ≤ `LIVENESS_FLASH_MAX_GLARE`.
+- Setiap sinyal bernilai `pass`, `fail`, atau `skipped` (data tidak tersedia). Hasil keseluruhan `fail` bila salah satu gagal, `pass` bila minimal satu lolos, dan `unknown` bila keduanya dilewati.
 
 ```mermaid
 sequenceDiagram
@@ -530,4 +538,4 @@ Dalam perancangan SRS, alur alternatif penanganan kondisi galat didefinisikan se
 - Kalibrasi ambang (`sim_threshold`, `MIN_FACE_SIZE`, `BLUR_THRESHOLD`, dan lainnya) menggunakan citra ESP32-CAM asli, serta penetapan model rekognizer final (ArcFace R50 atau R100) melalui *benchmark*.
 - Verifikasi tambahan melalui QR Code untuk status `ambiguous` dan `twin` telah disepakati dan dikerjakan oleh web service serta aplikasi methics utama (lihat `konfirmasi.md`); methics-face cukup mengirim status dan kandidat.
 - Kunci HMAC per perangkat beserta API pendaftaran perangkat (saat ini satu `DEVICE_SECRET` bersama).
-- Deteksi keaslian wajah (*liveness*) untuk mencegah presensi menggunakan foto atau layar ponsel.
+- *Liveness* tahap 2: setelah kalibrasi, scan yang gagal *liveness* ditolak atau diarahkan ke verifikasi QR (saat ini hanya dicatat di log).

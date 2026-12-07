@@ -4,7 +4,7 @@ Untuk: **Divisi IoT**. Dari: **Divisi Sistem Cerdas (methics-face)**. Tanggal: 7
 
 Dokumen ini menjelaskan apa yang perlu diubah di firmware supaya ESP32-CAM mengirim foto absensi **langsung ke methics-face**, termasuk dua pemeriksaan **liveness** (anti wajah di layar HP): **jarak ultrasonik** dan **pasangan foto tanpa/dengan flash**. Kontrak lengkap tiga pihak (IoT, methics-face, web service) ada di [`scan-flow.md`](scan-flow.md).
 
-> **Status server (7 Des 2026):** `POST /scans` di methics-face sudah menerima field `distance_cm` dan `flash` serta memakai format tanda tangan di dokumen ini (data uji Bagian 4 sudah lolos di server). Pemeriksaan liveness-nya sendiri **belum aktif**: nilainya baru dicatat di log. Saat diaktifkan pun, tahap awal hanya mencatat hasil dan tidak menolak siapa pun (lihat Bagian 6).
+> **Status server (8 Des 2026):** `POST /scans` di methics-face sudah menerima field `distance_cm` dan `flash` serta memakai format tanda tangan di dokumen ini (data uji Bagian 4 sudah lolos di server). Cek jarak dan cek flash sudah berjalan dalam **tahap 1 (mode catat)**: hasilnya hanya dicatat di log server dan **tidak menolak siapa pun** (lihat Bagian 6). Pengenalan wajah sudah memakai foto tanpa flash (`0`).
 
 ---
 
@@ -260,7 +260,7 @@ Ancaman yang ingin dicegah: orang lain menyodorkan **HP berisi foto/video wajah*
 
 ### 6.3 Tahapan penerapan
 
-1. **Tahap 1, mode catat (expo awal):** server menghitung skor liveness dan meneruskannya ke web service, **tanpa menolak**. Tujuannya mengumpulkan data dan menghindari mahasiswa asli tertolak.
+1. **Tahap 1, mode catat (expo awal, sudah berjalan):** server menghitung skor liveness dan mencatatnya di log server, **tanpa menolak**. Skor belum diteruskan ke web service. Tujuannya mengumpulkan data dan menghindari mahasiswa asli tertolak.
 2. **Tahap 2, mode tegas (setelah kalibrasi):** scan yang gagal liveness ditolak (`retake` dengan `reason: liveness_failed`) atau diarahkan ke verifikasi QR. Mana yang dipakai masih diputuskan bersama web service. Firmware tidak perlu perubahan khusus selama selalu menampilkan `message` (Bagian 5).
 
 ---

@@ -2,7 +2,7 @@
 
 Catatan serah-terima untuk sesi berikutnya. Baca ini + `.agents/rules/project.md` sebelum mulai.
 
-> Terakhir diperbarui: 7 Desember 2026. Fitur sampai benchmark LFW sudah di-commit (`e6af4cb`). **`POST /scans` + outbox + worker pengiriman ke web service sudah diimplementasikan (7 Des 2026), 168 tes lolos, belum di-commit dan belum di-deploy.** Kontrak alur ada di `docs/scan-flow.md`. **Berikutnya:** deploy + uji SQL outbox di PostgreSQL asli (Bagian 4, langkah 1).
+> Terakhir diperbarui: 7 Desember 2026. Fitur sampai benchmark LFW sudah di-commit (`e6af4cb`). **`POST /scans` + outbox + worker pengiriman ke web service sudah diimplementasikan (7 Des 2026), 181 tes lolos, belum di-commit dan belum di-deploy.** Liveness (jarak + pasangan flash) sudah ada dalam **mode catat** (hanya log, 8 Des 2026). Kontrak alur ada di `docs/scan-flow.md`. **Berikutnya:** deploy + uji SQL outbox di PostgreSQL asli (Bagian 4, langkah 1).
 
 ## 0. Mulai dari sini
 
@@ -112,12 +112,14 @@ Detail: `docs/benchmark-model.md`.
 2. **Optimasi latensi `/scans`** (dicatat user 7 Des 2026, belum dikerjakan; efeknya lebih besar daripada ganti model):
    1. **SCRFD @320** (sekarang @640). Di jarak ≤ 30 cm wajah lebarnya ratusan piksel, jadi input 640 berlebihan; hemat ±58 ms per frame (77 → 19 ms di VPS). **Wajib cek recall di foto asli ESP32** dulu. Mengubah ukuran input = ubah `models_config.json` → perlu persetujuan user.
    2. ~~Jangan embed keempat frame~~ → **selesai 7 Des 2026**: `check_frames()` hanya meng-embed `SCAN_EMBED_FRAMES` (default 2) frame terbaik menurut `frame_rank()` (det_score × ketajaman). `frames_used` = jumlah frame yang di-embed. Dengan 1 frame, cek konsistensi dilewati. Saat kalibrasi: bandingkan skor ke NIM benar antara rata-rata 2 vs 4 frame; kalau selisih < 0,01, tetap 2. Alasan memilih 2: frame burst hampir identik, dan R100×2 (±490 ms) ≈ R50×4 (±520 ms), jadi membuka jalan ke R100.
-3. **Liveness** (diputuskan arah 7 Des 2026, baru langkah 1 yang dikerjakan): dokumen untuk IoT `docs/panduan-iot-scan.md` (kontrak firmware lengkap + liveness). Yang perlu dikerjakan di server agar cocok dengan dokumen itu:
+3. **Liveness** (diputuskan arah 7 Des 2026; langkah 1–4 selesai 8 Des 2026 dalam mode catat, tinggal kalibrasi + tahap 2): dokumen untuk IoT `docs/panduan-iot-scan.md` (kontrak firmware lengkap + liveness). Yang perlu dikerjakan di server agar cocok dengan dokumen itu:
    1. ~~Field baru + format tanda tangan 6 baris~~ → **selesai 7 Des 2026**: `distance_cm` (Form, default `""`, angka ≤ 2 desimal atau kosong → selain itu 400) dan `flash` (wajib, `[01]+`, panjang = jumlah foto → selain itu 400), keduanya ikut `string_to_sign`. Divalidasi **setelah** cek tanda tangan. Nilainya baru dicatat di log, belum masuk payload outbox/web service. Tes memuat data uji dari `panduan-iot-scan.md` Bagian 4. Firmware dengan format lama → 401 `invalid_signature`.
-   2. Pengenalan wajah: prioritaskan frame `flash=0` (register tanpa flash), frame `1` hanya fallback.
-   3. Cek jarak: jarak antar mata dari landmark (px) × `distance_cm` / f → ukuran fisik (±6–7 cm untuk wajah asli; layar HP jauh lebih kecil). f dikalibrasi dari foto penggaris (data set A).
-   4. Cek flash: bandingkan kecerahan area wajah pasangan 0/1 (wajah asli naik jelas + bayangan; layar HP hampir tidak naik + titik silau).
-   5. Tahap 1 **mode catat** (tidak menolak, skor diteruskan ke web service), tahap 2 menolak (`retake` `liveness_failed` atau QR, belum diputuskan) setelah kalibrasi dengan data set B/C dari IoT.
+   2. ~~Prioritas frame `flash=0`~~ → **selesai**: `check_frames(..., flash)` hanya meng-embed frame `0` yang lolos kualitas; frame `1` dipakai hanya kalau tidak ada frame `0` yang lolos.
+   3. ~~Cek jarak~~ → **selesai** (`src/scan/liveness.py`): median jarak antar mata (landmark, dikoreksi yaw, maks 2×) dari frame `0` × `distance_cm` / `LIVENESS_FOCAL_PX`; lolos bila `LIVENESS_EYE_CM_MIN`–`MAX` (5–8 cm). `LIVENESS_FOCAL_PX=480` masih **tebakan** (dari "±100 px di 30 cm"); kalibrasi dari data set A.
+   4. ~~Cek flash~~ → **selesai**: pasangan berurutan `0`→`1` yang keduanya ada wajah; per pasangan gain = rata-rata gray kotak wajah flash / tanpa flash, glare = tambahan porsi piksel ≥ 250. Ambil median gain dan glare maksimum; lolos bila gain ≥ `LIVENESS_FLASH_MIN_GAIN` (1,15) dan glare ≤ `LIVENESS_FLASH_MAX_GLARE` (0,02). Ambang tebakan, kalibrasi dari data set B/C.
+   - Hasil: tiap cek `pass`/`fail`/`skipped`; keseluruhan `fail` bila ada yang gagal, `pass` bila ada yang lolos, `unknown` bila keduanya dilewati. Hanya dihitung untuk scan `accepted`; galat di liveness dicatat dan tidak memengaruhi scan.
+   - **Log** (diputuskan user 8 Des 2026: skor disimpan di log dulu, belum ke web service/outbox): `Liveness scan=<id> device=<id> nim=<nim> liveness=... distance=... flash=... distance_cm=... eye_px=... eye_cm=... flash_pairs=... flash_gain=... flash_glare=...`. Untuk kalibrasi cukup `journalctl -u methics-face | grep "Liveness scan="`.
+   5. Tahap 1 **mode catat** (sudah jalan, hanya log), tahap 2 menolak (`retake` `liveness_failed` atau QR, belum diputuskan) setelah kalibrasi dengan data set B/C dari IoT.
    - Ultrasonik HC-SR04 ada di **DevKit** (GPIO26/27), kamera di ESP32-CAM → jarak harus diteruskan ke CAM saat capture (ditanyakan ke IoT).
    - Opsional: model pasif MiniFASNet sebagai sinyal ketiga, hanya kalau terbukti bagus di foto OV3660.
 4. **Kalibrasi** dengan foto ESP32-CAM asli (sudah diminta ke divisi IoT, 5–10 foto): threshold kualitas, threshold pengenalan, putuskan R50 vs R100. Pertimbangkan cek kecerahan.

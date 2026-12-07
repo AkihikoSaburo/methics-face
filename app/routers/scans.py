@@ -119,16 +119,20 @@ def create_scan(
         raise HTTPException(503, "service_unavailable")
 
     try:
-        outcome = process_scan(pipeline, frames, x_device_id, captured, on_enqueued=notify_worker)
+        outcome = process_scan(pipeline, frames, x_device_id, captured, on_enqueued=notify_worker,
+                               flash=flash, distance_cm=distance)
     except Exception:
         logger.exception("Scan from %s failed (database?)", x_device_id)
         raise HTTPException(503, "service_unavailable")
 
     if outcome.status == "accepted":
         r = outcome.identification
-        logger.info("Scan %s from %s accepted: %s %s (%s frames, distance=%s cm, flash=%s)",
-                    outcome.scan_id, x_device_id, r.status, r.nim, outcome.frames_used,
-                    distance, flash)
+        logger.info("Scan %s from %s accepted: %s %s (%s frames, flash=%s)",
+                    outcome.scan_id, x_device_id, r.status, r.nim, outcome.frames_used, flash)
+        if outcome.liveness is not None:
+            # Report-only (docs/panduan-iot-scan.md, Bagian 6): logged, never rejects.
+            logger.info("Liveness scan=%s device=%s nim=%s %s", outcome.scan_id, x_device_id,
+                        r.nim, outcome.liveness.log_fields())
         return ScanResponse(status="accepted", scan_id=outcome.scan_id,
                             frames_used=outcome.frames_used)
     logger.info("Scan from %s: retake (%s, distance=%s cm, flash=%s)",

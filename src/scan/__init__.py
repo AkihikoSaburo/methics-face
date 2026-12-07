@@ -2,6 +2,7 @@
 
 from .auth import DEVICE_ID_PATTERN, DeviceAuthError, ReplayCache, sign, verify_request
 from .delivery import notify_worker, start_worker, stop_worker
+from .liveness import LivenessConfig, LivenessResult, assess_liveness
 from .service import RETAKE_MESSAGES, ScanConfig, ScanOutcome, check_frames, process_scan
 
 __all__ = [
@@ -13,6 +14,9 @@ __all__ = [
     "notify_worker",
     "start_worker",
     "stop_worker",
+    "LivenessConfig",
+    "LivenessResult",
+    "assess_liveness",
     "RETAKE_MESSAGES",
     "ScanConfig",
     "ScanOutcome",

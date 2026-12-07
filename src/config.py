@@ -136,6 +136,14 @@ class Settings:
     # Recognizer runs only on the N best frames that passed the quality check.
     scan_embed_frames: int = int(os.getenv("SCAN_EMBED_FRAMES", "2"))
 
+    # Liveness (src/scan/liveness.py). Report-only: results are logged, scans are
+    # never rejected. Placeholders until calibrated with real ESP32-CAM photos.
+    liveness_focal_px: float = float(os.getenv("LIVENESS_FOCAL_PX", "480"))  # 0 = no distance check
+    liveness_eye_cm_min: float = float(os.getenv("LIVENESS_EYE_CM_MIN", "5.0"))
+    liveness_eye_cm_max: float = float(os.getenv("LIVENESS_EYE_CM_MAX", "8.0"))
+    liveness_flash_min_gain: float = float(os.getenv("LIVENESS_FLASH_MIN_GAIN", "1.15"))
+    liveness_flash_max_glare: float = float(os.getenv("LIVENESS_FLASH_MAX_GLARE", "0.02"))
+
     # Delivery of scan results to the web service. Empty URL => results stay in the
     # outbox table and are not sent.
     face_results_url: str = os.getenv("FACE_RESULTS_URL", "")
