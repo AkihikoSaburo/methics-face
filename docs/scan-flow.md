@@ -2,7 +2,7 @@
 
 Dokumen ini untuk **Divisi IoT**, **Divisi Software Engineering (Web Service)**, dan **Divisi Sistem Cerdas (methics-face)**. Isinya alur scan absensi yang baru dan format data antar ketiga pihak.
 
-> Status: **draf usulan**, 5 Desember 2026. Bagian bertanda **[DISEPAKATI?]** masih menunggu konfirmasi tim terkait. Endpoint methics-face di dokumen ini **belum diimplementasikan**.
+> Status: **draf usulan**, 7 Desember 2026. Bagian bertanda **[DISEPAKATI?]** masih menunggu konfirmasi tim terkait. `POST /scans` dan pengiriman hasil ke web service **sudah diimplementasikan** di methics-face (belum di-deploy); endpoint web service di Bagian 5–6 masih menunggu tim web service.
 > Dokumen terkait: [`iot-system.md`](iot-system.md) (sistem IoT), [`web-service.md`](web-service.md) (API methics-face yang sudah ada), [`konfirmasi.md`](konfirmasi.md) (verifikasi QR).
 
 ---
@@ -19,7 +19,7 @@ ESP32-CAM mengirim 4 foto **langsung ke methics-face**, tidak lagi lewat web ser
 | IoT menunggu satu response berisi hasil akhir (sampai 25 dtk) | IoT langsung dapat `accepted`/`retake` (±1 dtk), lalu **polling** hasil akhir ke web service |
 | Web service menerima foto | Web service **tidak menerima foto**, hanya hasil identifikasi (JSON) dari methics-face |
 | `class_id` dikirim oleh IoT | Tidak dikirim IoT; web service menentukan kelas dari `device_id` + `captured_at` **[DISEPAKATI?]** |
-| Satu `DEVICE_TOKEN` untuk semua perangkat | **Secret per perangkat** untuk methics-face |
+| `DEVICE_TOKEN` dikirim sebagai `Bearer` ke web service | `DEVICE_SECRET` (satu untuk semua perangkat) **hanya untuk tanda tangan HMAC**, tidak dikirim |
 
 ---
 
@@ -33,9 +33,10 @@ ESP32-CAM mengirim 4 foto **langsung ke methics-face**, tidak lagi lewat web ser
                                        konsistensi orang)
    ◄──── retake + alasan ───────── foto tidak layak → selesai
    ◄──── accepted + scan_id ────── foto layak
-                                   3. (latar belakang) cari di database:
-                                      match / twin / ambiguous / no_match
-                                   4. POST /api/v1/face-results ────────► 5. simpan, tentukan:
+                                   3. cari di database (beberapa ms),
+                                      simpan hasil di outbox
+                                   4. (latar belakang)
+                                      POST /api/v1/face-results ────────► 5. simpan, tentukan:
                                       (kirim ulang kalau gagal)              hadir / perlu QR /
                                                                              tidak dikenali / ...
  6. GET /api/v1/scans/{scan_id} ────────────────────────────────────────► (pending dulu)
@@ -52,9 +53,9 @@ sequenceDiagram
     alt foto tidak layak
         MF-->>CAM: 200 {status: retake, reason}
     else foto layak
+        MF->>MF: identifikasi + simpan di outbox
         MF-->>CAM: 200 {status: accepted, scan_id}
-        MF->>MF: identifikasi (latar belakang)
-        MF->>WS: POST /api/v1/face-results {scan_id, status, nim, ...}
+        MF->>WS: POST /api/v1/face-results {scan_id, status, nim, ...} (latar belakang)
         WS-->>MF: 2xx
     end
     loop sampai ada hasil / batas waktu
@@ -78,11 +79,28 @@ sequenceDiagram
 
 ## 3. Autentikasi perangkat ke methics-face
 
-Setiap perangkat punya **`device_id` dan secret sendiri**. Secret dibuat oleh Divisi Sistem Cerdas, **ditampilkan satu kali**, lalu diserahkan ke Divisi IoT untuk ditanam di firmware perangkat itu.
+### Ringkasan kredensial
 
-- Secret **tidak pernah dikirim** lewat jaringan. Perangkat hanya mengirim tanda tangan HMAC. Ini penting karena firmware saat ini memakai `setInsecure` (sertifikat server tidak diverifikasi), sehingga token yang dikirim apa adanya bisa disadap.
-- Satu perangkat bocor/hilang → cukup perangkat itu yang dinonaktifkan; perangkat lain tidak perlu di-flash ulang.
-- Secret perangkat **hanya** bisa memanggil `POST /scans`. Tidak bisa dipakai untuk `/register`, `/identify`, `/subjects`, dan endpoint admin lain (yang tetap memakai token API milik web service).
+Prinsipnya: **pihak yang menerima request yang membuat kredensial**, karena pihak itu yang memverifikasinya.
+
+| Kredensial | Dipakai oleh → ke | Dibuat oleh | Diserahkan ke |
+|---|---|---|---|
+| `DEVICE_SECRET` (satu untuk semua perangkat) | ESP32-CAM → methics-face (`POST /scans`) | methics-face (konfigurasi server) | Tim IoT |
+| `METHICS_FACE_TOKEN` | methics-face → web service (`POST /api/v1/face-results`) | Web service | methics-face (konfigurasi server) |
+| Token perangkat web service (`DEVICE_TOKEN` + HMAC, sudah ada) | IoT → web service (`GET /api/v1/scans/{scan_id}`, ping) | Web service | Tim IoT |
+| Token API methics-face (sudah ada) | Web service → methics-face (`/register`, `/subjects`, ...) | methics-face | Web service |
+
+Token QR untuk `twin`/`ambiguous` **bukan** kredensial perangkat: itu kode sekali pakai buatan web service untuk verifikasi mahasiswa lewat aplikasi.
+
+### Secret perangkat
+
+Untuk tahap prototipe, **semua perangkat memakai satu secret yang sama** (`DEVICE_SECRET`), dibuat oleh Divisi Sistem Cerdas dan disimpan di konfigurasi server methics-face. Formatnya 64 karakter heksadesimal huruf kecil (`python -c "import secrets; print(secrets.token_hex(32))"`), diserahkan ke tim IoT lewat jalur pribadi. Belum ada pendaftaran perangkat: `device_id` hanya label yang diteruskan ke web service, tidak dicek ke daftar perangkat.
+
+- Secret **tidak pernah dikirim** lewat jaringan saat scan. Perangkat hanya mengirim tanda tangan HMAC. Ini penting karena firmware saat ini memakai `setInsecure` (sertifikat server tidak diverifikasi), sehingga token yang dikirim apa adanya bisa disadap.
+- Secret perangkat **hanya** bisa memanggil `POST /scans`. Tidak bisa dipakai untuk `/register`, `/identify`, `/subjects`, dan endpoint lain (yang tetap memakai token API milik web service).
+- Konsekuensi satu secret bersama: kalau secret bocor, semua perangkat harus diganti secret-nya, dan perangkat mana pun bisa mengaku sebagai `device_id` lain. Untuk expo dengan sedikit perangkat, ini diterima. Secret per perangkat bisa ditambahkan nanti tanpa mengubah format tanda tangan.
+
+**Di sisi perangkat:** secret sebaiknya disimpan di NVS (`Preferences`), tidak di-hardcode di kode yang masuk repo.
 
 ### Tanda tangan request
 
@@ -90,9 +108,9 @@ Skemanya sama dengan yang sudah dipakai IoT untuk web service, dengan isi yang d
 
 | Header | Isi |
 |---|---|
-| `X-Device-Id` | ID perangkat, mis. `ESP32-CAM-A1` |
+| `X-Device-Id` | ID perangkat, mis. `ESP32-CAM-A1` (1–40 karakter: huruf/angka/titik/garis bawah/strip) |
 | `X-Device-Timestamp` | Waktu Unix dalam **detik** (dari NTP) |
-| `X-Device-Signature` | `hex(HMAC-SHA256(device_secret, string_to_sign))`, huruf kecil |
+| `X-Device-Signature` | `hex(HMAC-SHA256(DEVICE_SECRET, string_to_sign))`, huruf kecil |
 
 ```
 string_to_sign = timestamp + "\n" + device_id + "\n" + captured_at + "\n" + frames_sha256
@@ -101,10 +119,17 @@ frames_sha256  = hex(SHA-256(byte foto ke-1 || byte foto ke-2 || ...)), huruf ke
 
 Contoh: `1796457662\nESP32-CAM-A1\n2026-12-05T08:01:02Z\n9f2c...e1`
 
+**Kunci HMAC adalah string secret apa adanya** (64 karakter ASCII), **bukan** hasil decode hex-nya. `captured_at` di `string_to_sign` harus sama persis (byte per byte) dengan nilai field `captured_at` yang dikirim. Contoh di ESP32 (mbedtls):
+
+```cpp
+mbedtls_md_hmac_starts(&ctx, (const uint8_t*)secret.c_str(), secret.length());
+mbedtls_md_hmac_update(&ctx, (const uint8_t*)msg.c_str(), msg.length());
+```
+
 methics-face menolak request bila:
+- tanda tangan salah,
 - selisih `X-Device-Timestamp` dengan jam server lebih dari **5 menit** (jam perangkat harus sinkron NTP),
-- tanda tangan yang sama sudah pernah dipakai (mencegah request lama dikirim ulang),
-- perangkat tidak terdaftar atau dinonaktifkan.
+- tanda tangan yang sama sudah pernah dipakai (mencegah request lama dikirim ulang).
 
 ---
 
@@ -145,13 +170,13 @@ Foto perlu diambil ulang:
 |---|---|
 | `status` | `accepted` atau `retake` |
 | `scan_id` | (`accepted`) ID scan (UUID). Dipakai IoT untuk polling hasil ke web service |
-| `frames_used` | (`accepted`) Jumlah foto yang lolos cek kualitas dan dipakai untuk identifikasi |
+| `frames_used` | (`accepted`) Jumlah foto yang dipakai untuk identifikasi (1–2: foto terbaik yang lolos cek kualitas) |
 | `reason` | (`retake`) Kode alasan, lihat tabel di bawah |
 | `message` | (`retake`) Teks pendek siap tampil di layar (±30 karakter) |
 
 ### Kapan `accepted`, kapan `retake`
 
-Setiap foto diperiksa: ada wajah utama, wajah cukup besar, tidak buram, dan tidak terlalu menoleh/menunduk. Hasilnya `accepted` bila **minimal 1 foto lolos** dan semua foto yang lolos berisi **orang yang sama**. Selain itu `retake`, dengan alasan dari masalah paling mendasar:
+Setiap foto diperiksa: ada wajah utama, wajah cukup besar, tidak buram, dan tidak terlalu menoleh/menunduk. Foto yang gagal dilewati. Pengenalan wajah hanya dijalankan pada **maksimal 2 foto terbaik** yang lolos (peringkat: skor deteksi × ketajaman), karena keempat foto diambil beruntun dan hampir identik. Hasilnya `accepted` bila **minimal 1 foto lolos** dan, kalau 2 foto dipakai, keduanya berisi **orang yang sama** (identifikasi memakai rata-rata embedding foto yang dipakai). Selain itu `retake`. Alasannya diambil dari foto yang **paling mendekati lolos**, dengan urutan pemeriksaan `invalid_image` → `no_face` → `multiple_faces` → `too_far` → `blurry` → `bad_pose`. Contoh: 3 foto tanpa wajah + 1 foto buram menghasilkan `blurry`.
 
 | `reason` | Penyebab | `message` (usulan) |
 |---|---|---|
@@ -161,7 +186,7 @@ Setiap foto diperiksa: ada wajah utama, wajah cukup besar, tidak buram, dan tida
 | `too_far` | Wajah terlalu kecil (terlalu jauh) | `Mendekat ke kamera` |
 | `blurry` | Semua wajah buram | `Foto buram, tahan posisi` |
 | `bad_pose` | Kepala terlalu menoleh/menunduk | `Hadap lurus ke kamera` |
-| `inconsistent_identity` | Foto-foto berisi orang berbeda | `Satu orang saja di depan kamera` |
+| `inconsistent_identity` | 2 foto terbaik berisi orang berbeda | `Satu orang saja di depan kamera` |
 
 > Ambang kualitas (ukuran minimal wajah, ketajaman, sudut kepala) masih akan **dikalibrasi** dengan foto asli ESP32-CAM (OV3660 + flash). Belum ada cek kecerahan tersendiri: foto yang terlalu gelap/terang biasanya muncul sebagai `no_face` atau `blurry`.
 
@@ -172,10 +197,10 @@ Saran perilaku IoT saat `retake`: tampilkan `message`, jeda ±2 dtk, ambil ulang
 | HTTP | `detail` | Penyebab | Tindakan IoT |
 |---|---|---|---|
 | 400 | (pesan) | Field kurang, tidak ada foto, lebih dari 4 foto, `captured_at` salah format | Perbaiki firmware |
-| 401 | `invalid_signature` / `timestamp_out_of_range` / `replayed_request` | Tanda tangan salah, jam perangkat tidak sinkron, atau request dikirim ulang persis sama | Cek secret dan NTP. Kirim ulang dengan timestamp baru |
-| 403 | `device_not_registered` / `device_disabled` | Perangkat belum didaftarkan atau dinonaktifkan | Hubungi Divisi Sistem Cerdas |
+| 401 | `invalid_signature` / `timestamp_out_of_range` / `replayed_request` | Tanda tangan salah atau header `X-Device-*` tidak ada, jam perangkat tidak sinkron, atau request dikirim ulang persis sama | Cek secret dan NTP. Kirim ulang dengan timestamp baru |
 | 413 | `file_too_large` | Foto melebihi batas | Turunkan resolusi/kualitas JPEG |
-| 503 | `service_unavailable` | Model belum siap atau database bermasalah | Tampilkan "Layanan wajah tidak aktif", coba lagi beberapa detik kemudian |
+| 503 | `service_unavailable` | Model belum siap atau database bermasalah | Tampilkan "Layanan wajah tidak aktif", coba lagi beberapa detik kemudian (dengan timestamp baru) |
+| 503 | `device_auth_not_configured` | `DEVICE_SECRET` belum diisi di server | Hubungi Divisi Sistem Cerdas |
 
 Target waktu response: **±1 detik** untuk 4 foto VGA di server (belum termasuk upload lewat WiFi).
 
@@ -188,7 +213,7 @@ Endpoint ini **disediakan oleh web service**. Nama dan path hanya usulan **[DISE
 ### Request
 
 ```http
-POST {WEB_SERVICE_URL}/api/v1/face-results
+POST {FACE_RESULTS_URL}
 Authorization: Bearer <METHICS_FACE_TOKEN>
 Content-Type: application/json
 ```
@@ -248,7 +273,7 @@ Hasil disimpan dulu di database methics-face sebelum dikirim, sehingga tidak hil
 
 ### Autentikasi methics-face ke web service
 
-Token tetap `METHICS_FACE_TOKEN` dibuat oleh web service dan disimpan di konfigurasi methics-face (`Authorization: Bearer ...`). Karena ini komunikasi server ke server lewat HTTPS dengan sertifikat yang diverifikasi, token bearer sudah cukup.
+Token tetap `METHICS_FACE_TOKEN` dibuat oleh web service dan disimpan di konfigurasi methics-face sebagai `FACE_RESULTS_TOKEN` (`Authorization: Bearer ...`). URL lengkap endpoint disimpan sebagai `FACE_RESULTS_URL`; selama kosong, hasil tetap disimpan di outbox tetapi tidak dikirim. Karena ini komunikasi server ke server lewat HTTPS dengan sertifikat yang diverifikasi, token bearer sudah cukup.
 
 ---
 
@@ -284,7 +309,8 @@ Setelah QR dipindai di HP, layar perlu tahu hasil akhirnya. Usulan: IoT melanjut
 
 **IoT**
 - [ ] Ganti tujuan scan dari `POST /api/v1/scans` (web service) ke `POST /scans` (methics-face)
-- [ ] Tanda tangan baru (Bagian 3) dengan secret per perangkat; hapus `class_id` dan `liveness_passed` dari request
+- [ ] Tanda tangan baru (Bagian 3) dengan `DEVICE_SECRET` dan header `X-Device-Id`, tanpa `Authorization: Bearer`; hapus `class_id` dan `liveness_passed` dari request
+- [ ] Simpan secret di NVS (bukan hardcode di kode yang masuk repo)
 - [ ] Tangani `retake` (tampilkan `message`, ambil ulang)
 - [ ] Setelah `accepted`: polling `GET /api/v1/scans/{scan_id}` ke web service, teruskan hasil ke DevKit
 - [ ] Kirimkan 5–10 contoh foto asli untuk kalibrasi ambang kualitas dan pengenalan
@@ -296,9 +322,9 @@ Setelah QR dipindai di HP, layar perlu tahu hasil akhirnya. Usulan: IoT melanjut
 - [ ] Sediakan `GET /api/v1/scans/{scan_id}` untuk IoT (Bagian 6), termasuk token QR untuk `twin`/`ambiguous`
 
 **methics-face**
-- [ ] Pendaftaran perangkat (secret per perangkat, bisa dinonaktifkan)
-- [ ] `POST /scans`: autentikasi HMAC, cek kualitas multi-foto, `accepted`/`retake`
-- [ ] Identifikasi di latar belakang + pengiriman ke web service dengan pengiriman ulang
+- [x] `POST /scans`: autentikasi HMAC, cek kualitas multi-foto, `accepted`/`retake`
+- [x] Identifikasi + pengiriman ke web service di latar belakang dengan pengiriman ulang
+- [ ] Deploy ke VPS, isi `DEVICE_SECRET`, `FACE_RESULTS_URL`, `FACE_RESULTS_TOKEN`
 - [ ] Kalibrasi ambang kualitas dengan foto asli ESP32-CAM
 
 ---
@@ -314,3 +340,4 @@ Setelah QR dipindai di HP, layar perlu tahu hasil akhirnya. Usulan: IoT melanjut
 | 5 | Format isi QR dan masa berlakunya | Web service + IoT |
 | 6 | Yang melakukan polling: ESP32-CAM (punya `scan_id`) atau DevKit | IoT |
 | 7 | Liveness (anti foto/layar HP) belum ada di methics-face; apakah diterima untuk tahap ini | Semua |
+| 8 | Secret per perangkat + API pendaftaran perangkat (ditunda; sekarang satu `DEVICE_SECRET` bersama) | Sistem Cerdas + IoT |

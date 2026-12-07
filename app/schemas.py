@@ -136,3 +136,19 @@ class EnrollmentResponse(BaseModel):
     )
     video: Optional[VideoStatsOut] = Field(None, description="Frame counts (/register only)")
     processing_time_ms: float
+
+
+class ScanResponse(BaseModel):
+    """Result of POST /scans (quality gate). Identification is sent to the web service."""
+    status: Literal["accepted", "retake"]
+    scan_id: Optional[str] = Field(
+        None, description="accepted: scan ID (UUID) to poll the final result from the web service"
+    )
+    frames_used: Optional[int] = Field(
+        None, description="accepted: photos that passed the quality check"
+    )
+    reason: Optional[
+        Literal["invalid_image", "no_face", "multiple_faces", "too_far", "blurry",
+                "bad_pose", "inconsistent_identity"]
+    ] = Field(None, description="retake: why the photos must be taken again")
+    message: Optional[str] = Field(None, description="retake: short text for the device screen")

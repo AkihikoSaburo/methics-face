@@ -21,9 +21,14 @@ Sistem dirancang **agnostik terhadap model**: detektor dan rekognizer diakses me
 ```mermaid
 graph TD
     Client[Web Service methics] -->|HTTP Request + Bearer Token| API[FastAPI Gateway]
+    IoT[ESP32-CAM] -->|POST /scans + HMAC| API
     API -->|Routing| Endpoints{Daftar Endpoint}
 
     Endpoints -->|POST /identify| Ident[Identification Service]
+    Endpoints -->|POST /scans| Scan[Scan Service]
+    Scan --> Pipe
+    Scan -->|kNN search + outbox| DB
+    Scan -.->|kirim hasil, latar belakang| Client
     Endpoints -->|POST /register, POST /register-image| Enroll[Enrollment Service]
     Endpoints -->|GET /models, POST /models/download, POST /models/switch| MM[ModelManager]
     Endpoints -->|GET /health| Health[Status Sistem]
@@ -54,12 +59,13 @@ graph TD
 
 | Lapisan | Lokasi | Tanggung Jawab |
 | :--- | :--- | :--- |
-| **HTTP** | `app/` | Aplikasi FastAPI (`main.py`), autentikasi dan dependensi (`deps.py`), skema Pydantic (`schemas.py`), serta router per fitur (`routers/`: `system`, `models`, `identify`, `register`, `subjects`). |
+| **HTTP** | `app/` | Aplikasi FastAPI (`main.py`), autentikasi dan dependensi (`deps.py`), skema Pydantic (`schemas.py`), serta router per fitur (`routers/`: `system`, `models`, `scans`, `identify`, `register`, `subjects`). |
 | **Inferensi** | `src/inference/` | Runtime inferensi (`backend.py`), pengelola model (`model_manager.py`), adaptor detektor (`detectors/`) dan rekognizer (`recognizers/`). |
 | **Pemrosesan Wajah** | `src/face/` | Geometri dan NMS (`geometry.py`), pemilihan wajah utama (`selector.py`), penilaian kualitas wajah (`quality.py`), penyelarasan (`aligner.py`), dan orkestrasi pipeline (`pipeline.py`). |
 | **Pendaftaran** | `src/enrollment/` | Alur pendaftaran dari foto dan video (`service.py`) serta pembacaan video (`video_reader.py`). |
 | **Identifikasi** | `src/identification/` | Pencarian 1:N dan penentuan status hasil (`service.py`). |
-| **Basis Data** | `src/db/` | Skema (`schema.sql`), *connection pool* (`pool.py`), dan kueri SQL (`repository.py`). |
+| **Scan Presensi** | `src/scan/` | Autentikasi HMAC perangkat (`auth.py`), pemeriksaan kualitas multi-foto dan identifikasi (`service.py`), serta pengiriman hasil ke web service (`delivery.py`). |
+| **Basis Data** | `src/db/` | Skema (`schema.sql`), *connection pool* (`pool.py`), kueri SQL data wajah (`repository.py`), dan antrean hasil scan (`outbox.py`). |
 | **Konfigurasi** | `src/config.py`, `models_config.json` | Variabel lingkungan dan parameter spesifik setiap model. |
 
 ---
@@ -79,6 +85,7 @@ Sebelum API dapat melayani permintaan klien, sistem menjalankan mekanisme inisia
    - Pemilihan runtime dapat dipaksa melalui variabel `INFERENCE_BACKEND` (`auto`, `openvino`, atau `onnxruntime`). Jumlah *thread* diatur melalui `NUM_THREADS`, sedangkan perangkat OpenVINO melalui `OV_DEVICE`.
 7. **Alokasi Singleton:** Instance `FacePipeline` disimpan sebagai objek tunggal (*thread-safe singleton*) yang digunakan bersama oleh seluruh permintaan HTTP. Karena satu *infer request* OpenVINO tidak aman diakses beberapa *thread* sekaligus, setiap eksekusi inferensi OpenVINO dilindungi *lock*.
 8. **Koneksi Basis Data:** Sistem membuat *connection pool* ke PostgreSQL dan menjalankan skema basis data secara idempoten (`CREATE ... IF NOT EXISTS`). Apabila basis data tidak dapat dijangkau, proses startup **dihentikan** (*fail-fast*) agar kesalahan konfigurasi segera terlihat.
+9. **Pengiriman Hasil Scan:** Apabila `FACE_RESULTS_URL` dikonfigurasi, *thread* latar belakang pengirim hasil scan ke web service dijalankan (Bagian 4.8). Apabila `DEVICE_SECRET` belum dikonfigurasi, sistem mencatat peringatan dan `POST /scans` menolak seluruh permintaan.
 
 ---
 
@@ -364,6 +371,50 @@ Kedua endpoint ini dilindungi Bearer Token dan hanya bekerja dengan metadata; **
 - **Pembubaran grup kembar:** apabila subjek yang dihapus anggota grup kembar dan grup tersebut tinggal berisi kurang dari dua anggota, grup dibubarkan dan anggota yang tersisa dilepas dari grup. Tanpa langkah ini, mahasiswa yang tersisa akan selalu mendapat status `twin` pada `/identify`, padahal kembarannya sudah tidak terdaftar. NIM yang dilepas dikembalikan pada `twin_group_dissolved`.
 - Respons: `{"nim": ..., "deleted": true, "twin_group_dissolved": [...]}`. NIM yang tidak terdaftar menghasilkan `404 Subject not found`.
 
+### 4.8. Alur Scan Presensi dari Perangkat IoT (`POST /scans`)
+
+Endpoint ini dipanggil langsung oleh **ESP32-CAM**, bukan oleh web service. Kontrak lengkap antara IoT, methics-face, dan web service didokumentasikan pada [`scan-flow.md`](scan-flow.md). Endpoint ini tidak memakai Bearer Token, melainkan **tanda tangan HMAC perangkat**.
+
+#### 1. Autentikasi Perangkat:
+- Seluruh perangkat berbagi satu kunci rahasia `DEVICE_SECRET` (64 karakter heksadesimal) yang disimpan di konfigurasi server dan di NVS perangkat. Kunci ini **tidak pernah dikirim** melalui jaringan.
+- Perangkat mengirim header `X-Device-Id`, `X-Device-Timestamp` (waktu Unix dalam detik), dan `X-Device-Signature` = HMAC-SHA256(`DEVICE_SECRET`, `timestamp\ndevice_id\ncaptured_at\nframes_sha256`), dengan `frames_sha256` adalah SHA-256 dari seluruh byte foto secara berurutan.
+- Permintaan ditolak (`401`) apabila tanda tangan tidak cocok, selisih waktu perangkat dan server melebihi `DEVICE_TIMESTAMP_TOLERANCE` (bawaan 5 menit), atau tanda tangan yang sama telah dipakai sebelumnya (*anti-replay*). Daftar tanda tangan yang telah dipakai disimpan di memori proses.
+- Apabila `DEVICE_SECRET` belum dikonfigurasi, seluruh permintaan ditolak (`503 device_auth_not_configured`, *fail-closed*).
+
+#### 2. Pemeriksaan Kualitas (Sinkron):
+- Perangkat mengirim 1–4 foto (`image`, maksimal `SCAN_MAX_IMAGE_KB` per foto) beserta `captured_at` (RFC 3339).
+- Setiap foto diproses tanpa rekognizer: *decode*, deteksi, pemilihan wajah utama, dan penilaian kualitas (ukuran, ketajaman, pose) dengan ambang yang sama seperti pendaftaran. Foto yang gagal dilewati.
+- Apabila tidak ada foto yang lolos, respons berupa `{"status": "retake", "reason", "message"}`. Alasan diambil dari foto yang paling mendekati lolos dengan urutan `invalid_image` → `no_face` → `multiple_faces` → `too_far` → `blurry` → `bad_pose`.
+- ArcFace hanya dijalankan pada maksimal `SCAN_EMBED_FRAMES` (bawaan 2) foto terbaik yang lolos, diurutkan berdasarkan skor deteksi × ketajaman. Keempat foto diambil secara beruntun sehingga hampir identik; embedding tambahan memberi manfaat kecil, sedangkan setiap eksekusi ArcFace memerlukan ±130 ms (R50) hingga ±245 ms (R100) pada VPS. Apabila dua foto dipakai dan keduanya tidak berasal dari orang yang sama (`ENROLL_CONSISTENCY_THRESHOLD`), respons berupa `retake` dengan alasan `inconsistent_identity`.
+
+#### 3. Identifikasi dan Penyimpanan Hasil:
+- Rata-rata embedding foto yang dipakai (dinormalisasi $L_2$) dicari di basis data dan diputuskan dengan logika yang sama seperti `/identify` (`match`, `twin`, `ambiguous`, `no_match`). Langkah ini hanya memerlukan satu kueri basis data.
+- Hasil disimpan pada tabel `scan_outbox` dengan `scan_id` (UUID) baru, lalu respons `{"status": "accepted", "scan_id", "frames_used"}` dikirim ke perangkat. Hasil identifikasi tidak dikirim ke perangkat.
+- Galat basis data atau model yang belum siap menghasilkan `503 service_unavailable`.
+
+#### 4. Pengiriman Hasil ke Web Service (Latar Belakang):
+- Sebuah *thread* latar belakang mengambil baris `scan_outbox` yang jatuh tempo dan mengirimnya sebagai JSON ke `FACE_RESULTS_URL` dengan header `Authorization: Bearer FACE_RESULTS_TOKEN`. Isi kiriman: `scan_id`, `device_id`, `captured_at`, `status`, `nim`, `similarity`, `candidates`, `needs_secondary_verification` (`true` untuk `twin` dan `ambiguous`), `model_id`, dan `frames_used`. Vektor embedding tidak pernah dikirim.
+- Respons `2xx` atau `409` menandai hasil terkirim. Respons `4xx` lainnya menandai hasil gagal permanen. Respons `5xx`, *timeout* (`FACE_RESULTS_TIMEOUT`), atau galat koneksi menjadwalkan pengiriman ulang setelah 2 detik, 10 detik, 30 detik, 2 menit, 5 menit, lalu setiap 10 menit hingga `FACE_RESULTS_MAX_AGE_HOURS` (bawaan 24 jam) sejak hasil dibuat.
+- Baris diambil dengan mekanisme *lease* (`FOR UPDATE SKIP LOCKED`), sehingga satu hasil tidak dikirim bersamaan oleh dua *worker*, dan hasil tidak hilang apabila layanan berhenti di tengah pengiriman.
+- Apabila `FACE_RESULTS_URL` kosong, hasil tetap disimpan tetapi tidak dikirim.
+
+```mermaid
+sequenceDiagram
+    participant CAM as ESP32-CAM
+    participant MF as methics-face
+    participant DB as PostgreSQL
+    participant WS as Web service
+    CAM->>MF: POST /scans (1-4 foto, HMAC)
+    MF->>MF: verifikasi HMAC, cek kualitas, ArcFace, konsistensi
+    alt foto tidak layak
+        MF-->>CAM: 200 retake + reason
+    else foto layak
+        MF->>DB: kNN search + simpan ke scan_outbox
+        MF-->>CAM: 200 accepted + scan_id
+        MF->>WS: POST face-results (latar belakang, kirim ulang bila gagal)
+    end
+```
+
 ---
 
 ## 5. Matriks Ringkasan Endpoint API
@@ -373,6 +424,7 @@ Kedua endpoint ini dilindungi Bearer Token dan hanya bekerja dengan metadata; **
 | **GET** | `/health` | Publik | Pemeriksaan status, model aktif, runtime inferensi, dan koneksi basis data | - | `application/json` |
 | **GET** | `/subjects/{nim}` | Bearer Token | Informasi pendaftaran wajah sebuah NIM (tanpa vektor) | `nim` (path) | `application/json` |
 | **DELETE** | `/subjects/{nim}` | Bearer Token | Menghapus NIM beserta seluruh embedding-nya | `nim` (path) | `application/json` |
+| **POST** | `/scans` | HMAC perangkat | Scan presensi dari ESP32-CAM: cek kualitas (`accepted`/`retake`), identifikasi, kirim hasil ke web service | `captured_at`, `image` (file, 1–4), header `X-Device-*` | `application/json` |
 | **POST** | `/identify` | Bearer Token | Identifikasi 1:N mahasiswa pada foto presensi; mengembalikan NIM dan status | `image` (file), `conf_threshold` (form) | `application/json` |
 | **POST** | `/register` | Bearer Token | Pendaftaran wajah dari video, disimpan ke basis data | `nim`, `video` (file), `confirm_twin_of`, `conf_threshold` (form) | `application/json` |
 | **POST** | `/register-image` | Bearer Token | Pendaftaran wajah dari 1–6 foto (*fail-fast*), disimpan ke basis data | `nim`, `images` (file, 1–6), `confirm_twin_of`, `conf_threshold` (form) | `application/json` |
@@ -416,7 +468,20 @@ Seluruh nilai berikut masih bersifat usulan dan akan dikalibrasi dengan data asl
 | `VIDEO_SAMPLE_FPS` | `5` | Jumlah frame yang diambil per detik. |
 | `VIDEO_NO_FACE_GRACE_SECONDS` | `2` | Batas waktu munculnya wajah sebelum pendaftaran dihentikan lebih awal. |
 
-### 6.3. Basis Data
+### 6.3. Scan Presensi dan Pengiriman Hasil
+
+| Variabel Lingkungan | Nilai Default | Keterangan |
+| :--- | :--- | :--- |
+| `DEVICE_SECRET` | (kosong) | Kunci HMAC bersama seluruh perangkat; kosong berarti `/scans` menolak semua permintaan. |
+| `DEVICE_TIMESTAMP_TOLERANCE` | `300` | Selisih maksimum (detik) jam perangkat terhadap jam server. |
+| `SCAN_MAX_IMAGES` / `SCAN_MAX_IMAGE_KB` | `4` / `300` | Jumlah dan ukuran maksimum foto per scan. |
+| `SCAN_EMBED_FRAMES` | `2` | Jumlah maksimum foto terbaik yang diproses ArcFace per scan. |
+| `FACE_RESULTS_URL` | (kosong) | URL lengkap endpoint penerima hasil di web service; kosong berarti hasil tidak dikirim. |
+| `FACE_RESULTS_TOKEN` | (kosong) | Token Bearer buatan web service. |
+| `FACE_RESULTS_TIMEOUT` | `5` | Batas waktu (detik) setiap pengiriman. |
+| `FACE_RESULTS_MAX_AGE_HOURS` | `24` | Batas waktu pengiriman ulang sejak hasil dibuat. |
+
+### 6.4. Basis Data
 
 Koneksi diatur melalui `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_SSLMODE` (atau `DATABASE_URL`), serta ukuran *pool* `DB_POOL_MIN_SIZE`, `DB_POOL_MAX_SIZE`, dan `DB_CONNECT_TIMEOUT`.
 
@@ -424,6 +489,7 @@ Skema basis data:
 
 | Tabel | Isi |
 | :--- | :--- |
+| `scan_outbox` | Hasil scan presensi yang menunggu atau telah dikirim ke web service: `scan_id`, `device_id`, `captured_at`, isi kiriman (JSONB), status (`pending`/`delivered`/`failed`), jumlah percobaan, jadwal percobaan berikutnya. |
 | `face_subject` | NIM, grup kembar (`twin_group_id`), waktu pendaftaran dan pembaruan. |
 | `face_embedding` | Banyak embedding per NIM: `model_id`, vektor `vector(512)`, label pose, nilai kualitas. |
 | `twin_group` | Grup mahasiswa kembar. |
@@ -442,14 +508,18 @@ Dalam perancangan SRS, alur alternatif penanganan kondisi galat didefinisikan se
 | **400 Bad Request** | `Cannot read video` | Berkas video kosong, korup, atau formatnya tidak didukung. | Berkas sementara dihapus dan permintaan ditolak. |
 | **400 Bad Request** | Parameter tidak valid | `/register-image` menerima 0 atau lebih dari 6 foto, atau `confirm_twin_of` sama dengan `nim`. | Menolak permintaan sebelum pemrosesan. |
 | **400 Bad Request** | `Model Switch/Download Error` | Model ID tidak ditemukan, unduhan gagal, atau model tidak dapat dimuat. | Pipeline tetap mempertahankan model lama yang sedang aktif. |
+| **401 Unauthorized** | `invalid_signature` / `timestamp_out_of_range` / `replayed_request` | Tanda tangan HMAC pada `/scans` salah atau header tidak lengkap, jam perangkat tidak sinkron, atau permintaan yang sama dikirim ulang. | Menolak permintaan sebelum pemrosesan citra. |
 | **401 Unauthorized** | `Invalid or missing API token` | Token Bearer tidak dikirim, salah, atau `API_TOKEN` belum dikonfigurasi di server. | Menolak permintaan (*fail-closed*). |
 | **404 Not Found** | `Subject not found` | NIM pada `GET`/`DELETE /subjects/{nim}` tidak terdaftar. | Tidak ada perubahan data. |
 | **413 Payload Too Large** | `video exceeds ... MB` | Video melebihi `VIDEO_MAX_MB`. | Penulisan berkas sementara dihentikan dan berkas dihapus. |
+| **413 Payload Too Large** | `file_too_large` | Foto pada `/scans` melebihi `SCAN_MAX_IMAGE_KB`. | Menolak permintaan sebelum pemrosesan. |
+| **200 OK** (`status: retake`) | Foto scan tidak layak | Tidak ada foto `/scans` yang lolos pemeriksaan kualitas, atau foto berisi orang berbeda. | Tidak ada hasil yang disimpan; perangkat menampilkan `message` dan mengambil foto ulang. |
 | **422 Unprocessable Entity** | `No face detected` | Foto pada `/identify` tidak memuat wajah. | ArcFace tidak dijalankan; klien diminta mengambil foto ulang. |
 | **422 Unprocessable Entity** | `multiple faces` | Foto pada `/identify` memuat dua wajah yang sama menonjol di tengah. | ArcFace tidak dijalankan; klien diminta mengambil foto ulang dengan satu orang. |
 | **422 Unprocessable Entity** | Validasi input | Format `nim` tidak sesuai (`^[A-Za-z0-9._-]{1,20}$`) atau field wajib tidak dikirim. | Menolak permintaan sebelum pemrosesan. |
 | **200 OK** (`status: failed` / `possible_duplicate`) | Pendaftaran tidak dapat disimpan | Wajah tidak ditemukan, ambigu, berkualitas buruk, tidak konsisten, mirip NIM lain, atau NIM kembar tidak terdaftar. | Tidak ada data yang disimpan; alasan dikembalikan pada `reason`, `detail`, dan `image_issues`. |
-| **503 Service Unavailable** | `Models not initialized` | Permintaan masuk sebelum proses *lifespan startup* selesai memuat model. | Klien disarankan melakukan *retry* dengan strategi *exponential backoff*. |
+| **503 Service Unavailable** | `Models not initialized` / `service_unavailable` | Permintaan masuk sebelum proses *lifespan startup* selesai memuat model, atau basis data bermasalah saat `/scans`. | Klien disarankan melakukan *retry* dengan strategi *exponential backoff*. |
+| **503 Service Unavailable** | `device_auth_not_configured` | `DEVICE_SECRET` belum dikonfigurasi di server. | Seluruh permintaan `/scans` ditolak (*fail-closed*). |
 | *(gagal startup)* | Basis data tidak terjangkau | PostgreSQL mati atau konfigurasi koneksi salah. | Layanan tidak dijalankan (*fail-fast*) hingga basis data tersedia. |
 | *(log peringatan)* | `OpenVINO unavailable` | OpenVINO tidak terpasang atau gagal memuat model saat `INFERENCE_BACKEND=auto`. | Sistem otomatis beralih ke ONNX Runtime; runtime aktif terlihat pada `/health`. |
 
@@ -458,4 +528,6 @@ Dalam perancangan SRS, alur alternatif penanganan kondisi galat didefinisikan se
 ## 8. Rencana Pengembangan (Belum Diimplementasikan)
 
 - Kalibrasi ambang (`sim_threshold`, `MIN_FACE_SIZE`, `BLUR_THRESHOLD`, dan lainnya) menggunakan citra ESP32-CAM asli, serta penetapan model rekognizer final (ArcFace R50 atau R100) melalui *benchmark*.
-- Verifikasi tambahan melalui QR Code untuk status `ambiguous` dan `twin` pada aplikasi methics utama (masih didiskusikan; lihat `konfirmasi.md`).
+- Verifikasi tambahan melalui QR Code untuk status `ambiguous` dan `twin` telah disepakati dan dikerjakan oleh web service serta aplikasi methics utama (lihat `konfirmasi.md`); methics-face cukup mengirim status dan kandidat.
+- Kunci HMAC per perangkat beserta API pendaftaran perangkat (saat ini satu `DEVICE_SECRET` bersama).
+- Deteksi keaslian wajah (*liveness*) untuk mencegah presensi menggunakan foto atau layar ponsel.

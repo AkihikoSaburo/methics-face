@@ -109,16 +109,37 @@ def identify(
     if result.status == "ambiguous":
         raise MultipleFacesError()
 
-    model_id = pipeline.rec_model_id
-    hits = repo.search_nearest(result.face["embedding"], model_id, top_k or settings.identify_top_k)
-    ranked = sorted(best_per_nim(hits, exclude=set()).items(), key=lambda x: x[1], reverse=True)
+    decision = identify_embedding(
+        result.face["embedding"],
+        pipeline.rec_model_id,
+        threshold=pipeline.sim_threshold if threshold is None else threshold,
+        margin=margin,
+        top_k=top_k,
+        repo=repo,
+    )
+    decision.confidence = round(float(result.face["confidence"]), 4)
+    return decision
 
+
+def identify_embedding(
+    query: np.ndarray,
+    model_id: str,
+    threshold: float,
+    margin: Optional[float] = None,
+    top_k: Optional[int] = None,
+    repo: Any = repository,
+) -> IdentifyResult:
+    """
+    Search an already computed (L2-normalized) embedding against enrolled
+    embeddings of `model_id` and decide a status. No model is called.
+    """
+    hits = repo.search_nearest(query, model_id, top_k or settings.identify_top_k)
+    ranked = sorted(best_per_nim(hits, exclude=set()).items(), key=lambda x: x[1], reverse=True)
     decision = decide(
         ranked,
-        threshold=pipeline.sim_threshold if threshold is None else threshold,
+        threshold=threshold,
         margin=settings.identify_margin if margin is None else margin,
         twin_members=repo.get_twin_members,
     )
-    decision.confidence = round(float(result.face["confidence"]), 4)
     decision.model_id = model_id
     return decision

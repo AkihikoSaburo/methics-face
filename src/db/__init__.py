@@ -1,5 +1,6 @@
 """PostgreSQL + pgvector access layer (psycopg v3, raw SQL)."""
 
+from . import outbox
 from .pool import close_pool, get_pool, init_pool
 from .repository import (
     EmbeddingItem,
@@ -12,6 +13,7 @@ from .repository import (
 )
 
 __all__ = [
+    "outbox",
     "init_pool",
     "get_pool",
     "close_pool",

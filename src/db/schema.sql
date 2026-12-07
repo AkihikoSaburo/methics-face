@@ -32,3 +32,22 @@ CREATE INDEX IF NOT EXISTS idx_face_embedding_model ON face_embedding (model_id)
 CREATE INDEX IF NOT EXISTS idx_face_embedding_nim ON face_embedding (nim);
 CREATE INDEX IF NOT EXISTS idx_face_subject_twin_group ON face_subject (twin_group_id);
 -- Index vektor (HNSW) belum perlu untuk skala kampus: sequential scan sudah cukup cepat.
+
+-- Hasil scan absensi yang menunggu dikirim ke web service (POST /scans, docs/scan-flow.md).
+-- Disimpan dulu sebelum dikirim supaya tidak hilang walau web service / service ini mati.
+CREATE TABLE IF NOT EXISTS scan_outbox (
+    scan_id         UUID PRIMARY KEY,
+    device_id       VARCHAR(40) NOT NULL,
+    captured_at     TIMESTAMPTZ NOT NULL,
+    payload         JSONB NOT NULL,
+    state           TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (state IN ('pending', 'delivered', 'failed')),
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_error      TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at     TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_scan_outbox_due
+    ON scan_outbox (next_attempt_at) WHERE state = 'pending';

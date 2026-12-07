@@ -47,7 +47,7 @@ FaceRecognition/
 │   ├── main.py                 # App, lifespan (load model), CORS, mount router
 │   ├── deps.py                 # Auth Bearer token, akses pipeline, decode/encode gambar
 │   ├── schemas.py              # Pydantic request/response
-│   └── routers/                # system (/health), models, identify, register, subjects
+│   └── routers/                # system (/health), models, scans, identify, register, subjects
 ├── src/                        # Logika inti (tanpa FastAPI)
 │   ├── __init__.py             # Re-export API package (`from src import ...`)
 │   ├── config.py               # Pengaturan konfigurasi & environment variable
@@ -64,7 +64,8 @@ FaceRecognition/
 │   │   └── pipeline.py         # FacePipeline orchestrator & singleton
 │   ├── enrollment/             # Register dari foto/video (service.py, video_reader.py)
 │   ├── identification/         # Identifikasi 1:N + penentuan status (service.py)
-│   └── db/                     # PostgreSQL + pgvector (schema.sql, pool.py, repository.py)
+│   ├── scan/                   # Scan absensi ESP32-CAM: auth HMAC, cek kualitas, kirim hasil (auth/service/delivery.py)
+│   └── db/                     # PostgreSQL + pgvector (schema.sql, pool.py, repository.py, outbox.py)
 ├── tests/                      # Tes pytest (fake pipeline + fake repo, tanpa model/DB)
 ├── docs/                       # Dokumentasi tambahan
 ├── main.py                     # CLI entrypoint — API launcher & model management
@@ -109,7 +110,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db
 Koneksi diatur lewat `POSTGRES_HOST/PORT/DB/USER/PASSWORD/SSLMODE` atau `DATABASE_URL` (lihat `.env.example`).
 
 ### Konfigurasi Autentikasi (Bearer Token):
-API ini menggunakan autentikasi **Bearer Token** untuk mengamankan seluruh endpoint (kecuali `/health`).
+API ini menggunakan autentikasi **Bearer Token** untuk mengamankan seluruh endpoint (kecuali `/health` dan `/scans`). `POST /scans` dipanggil langsung oleh ESP32-CAM dan memakai tanda tangan HMAC dengan `DEVICE_SECRET` (lihat `docs/scan-flow.md`).
 
 1. Buat token aman:
    ```bash
@@ -121,6 +122,7 @@ API ini menggunakan autentikasi **Bearer Token** untuk mengamankan seluruh endpo
    # Edit .env lalu atur API_TOKEN=<token_anda>
    export API_TOKEN="<token_anda>"
    ```
+3. Untuk `POST /scans`: isi `DEVICE_SECRET` (`python -c "import secrets; print(secrets.token_hex(32))"`), serta `FACE_RESULTS_URL` dan `FACE_RESULTS_TOKEN` dari tim web service. Selama `FACE_RESULTS_URL` kosong, hasil scan hanya disimpan di tabel `scan_outbox`.
 
 ### Cara Menjalankan:
 ```bash
@@ -146,6 +148,7 @@ Dokumentasi interaktif Swagger UI tersedia di: `http://localhost:8000/docs` (kli
 | `/models` | GET | Bearer Token | Melihat katalog model dari Hugging Face Hub dan status download di lokal |
 | `/models/download` | POST | Bearer Token | Mengunduh model tertentu dari Hugging Face ke disk server |
 | `/models/switch` | POST | Bearer Token | Mengganti model deteksi atau recognizer yang sedang aktif di RAM secara instan |
+| `/scans` | POST | HMAC perangkat (`DEVICE_SECRET`) | Scan absensi dari ESP32-CAM: `accepted`/`retake`, hasil dikirim ke web service di latar belakang |
 | `/identify` | POST | Bearer Token | Absensi: identifikasi 1:N, mengembalikan NIM + status (`match`/`twin`/`ambiguous`/`no_match`) |
 | `/register` | POST | Bearer Token | Pendaftaran wajah dari video pendek, disimpan ke database |
 | `/register-image` | POST | Bearer Token | Pendaftaran wajah dari 1–6 foto (fail-fast), disimpan ke database |

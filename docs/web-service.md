@@ -2,7 +2,7 @@
 
 Dokumen ini ditujukan untuk **Divisi Software Engineering (Web Service)**. Isinya cara memanggil methics-face untuk **mendaftarkan wajah** dan **absensi wajah**.
 
-> Terakhir diperbarui: 2 Desember 2026 (tambah `/subjects/{nim}` dan field `database` di `/health`). Keputusan alur (QR, kembar, dll.) ada di [`konfirmasi.md`](konfirmasi.md).
+> Terakhir diperbarui: 7 Desember 2026 (absensi dari ESP32-CAM sekarang lewat `POST /scans` langsung ke methics-face; web service menerima hasilnya di `POST /api/v1/face-results`, lihat Bagian 11). Sebelumnya: 2 Desember 2026 (tambah `/subjects/{nim}` dan field `database` di `/health`). Keputusan alur (QR, kembar, dll.) ada di [`konfirmasi.md`](konfirmasi.md).
 
 ---
 
@@ -11,12 +11,13 @@ Dokumen ini ditujukan untuk **Divisi Software Engineering (Web Service)**. Isiny
 methics-face adalah service terpisah yang **hanya menyimpan NIM + data wajah**. Data mahasiswa, jadwal, dan catatan absensi tetap ada di web service methics.
 
 ```
-            Pendaftaran (operator)                         Absensi
- Kamera ──► Web service ──► POST /register        ESP32-CAM ──► Web service ──► POST /identify
+            Pendaftaran (operator)                         Absensi (ESP32-CAM, alur baru)
+ Kamera ──► Web service ──► POST /register        ESP32-CAM ──► methics-face POST /scans
                             POST /register-image                                   │
                                    │                                               ▼
-                                   ▼                                 { status, nim, ... }
-                       methics-face menyimpan wajah                  web service mencatat absensi
+                                   ▼                         methics-face ──► Web service
+                       methics-face menyimpan wajah          POST /api/v1/face-results
+                                                             web service mencatat absensi
 
  Admin ──► Web service ──► GET / DELETE /subjects/{nim}   (cek status daftar wajah / hapus)
 ```
@@ -408,3 +409,19 @@ async function registerVideo(nim, videoPath, confirmTwinOf) {
 3. **Kalau model pengenal wajah diganti** oleh divisi Sistem Cerdas, **semua mahasiswa harus mendaftar ulang**, karena data wajah model lama tidak bisa dipakai model baru. Field `model_id` di response menunjukkan model yang sedang dipakai. Cek siapa yang perlu daftar ulang lewat `GET /subjects/{nim}` (`enrolled_for_active_model: false`).
 4. Untuk menampilkan status "sudah/belum daftar wajah" di aplikasi, pakai `GET /subjects/{nim}` (404 = belum daftar).
 5. Angka ambang (threshold) masih akan **dikalibrasi** dengan foto ESP32-CAM asli, jadi hasil `match`/`no_match` bisa sedikit berubah setelah kalibrasi. Format API tidak berubah.
+
+---
+
+## 11. Absensi dari ESP32-CAM: hasil dikirim ke web service
+
+Mulai 7 Desember 2026, ESP32-CAM **tidak lagi mengirim foto ke web service**. Perangkat mengirim foto langsung ke `POST /scans` di methics-face. Kontrak lengkapnya ada di [`scan-flow.md`](scan-flow.md); ringkasan untuk web service:
+
+1. **Web service menyediakan `POST /api/v1/face-results`** (path masih usulan). methics-face memanggilnya dengan `Authorization: Bearer <METHICS_FACE_TOKEN>`, token yang **dibuat oleh web service** lalu diserahkan ke Divisi Sistem Cerdas.
+2. Body JSON: `scan_id`, `device_id`, `captured_at`, `status` (`match`/`twin`/`ambiguous`/`no_match`, arti sama dengan Bagian 4), `nim`, `similarity`, `candidates`, `needs_secondary_verification`, `model_id`, `frames_used`. Format lengkap: `scan-flow.md` Bagian 5.
+3. **`twin` dan `ambiguous` sama-sama perlu verifikasi QR** (`needs_secondary_verification: true`). Jangan langsung catat absensi.
+4. **Wajib idempoten berdasarkan `scan_id`**: kiriman yang sama bisa datang lebih dari sekali. Kalau sudah ada, balas `2xx` atau `409`.
+5. Balas cepat (< 5 detik). `5xx`/timeout akan dikirim ulang bertahap sampai 24 jam; `4xx` selain `409` dianggap ditolak permanen dan tidak dikirim ulang.
+6. Pakai `captured_at` (waktu foto diambil), bukan waktu terima, untuk menentukan kelas dan keterlambatan; kiriman bisa terlambat kalau web service sempat down.
+7. Sediakan `GET /api/v1/scans/{scan_id}` untuk polling dari IoT (`scan-flow.md` Bagian 6).
+
+`POST /identify` tetap ada dan tidak berubah (misalnya untuk uji coba atau sumber foto lain).

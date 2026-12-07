@@ -8,14 +8,14 @@ Dokumen ini mendampingi `penjelasan.md`. Isinya: hasil pengukuran performa model
 
 ## 1. Lingkungan Pengujian
 
-| Komponen | Spesifikasi |
-|---|---|
-| Server | VPS Microsoft Azure (Ubuntu 24.04.5 LTS) |
-| CPU | AMD EPYC 7763, **2 vCPU = 1 core fisik + SMT** |
-| Instruksi CPU | AVX2, FMA. **Tidak ada** AVX-512, VNNI, FP16, maupun BF16 |
-| RAM | 3,8 GB, tanpa swap |
-| Runtime | Python 3.12.3, OpenVINO 2026.5, ONNX Runtime 1.32 |
-| Deployment | systemd (`methics-face.service`) di belakang nginx (HTTPS, Cloudflare), PostgreSQL 16 + pgvector lokal |
+| Komponen      | Spesifikasi                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| Server        | VPS Microsoft Azure (Ubuntu 24.04.5 LTS)                                                               |
+| CPU           | AMD EPYC 7763, **2 vCPU = 1 core fisik + SMT**                                                         |
+| Instruksi CPU | AVX2, FMA. **Tidak ada** AVX-512, VNNI, FP16, maupun BF16                                              |
+| RAM           | 3,8 GB, tanpa swap                                                                                     |
+| Runtime       | Python 3.12.3, OpenVINO 2026.5, ONNX Runtime 1.32                                                      |
+| Deployment    | systemd (`methics-face.service`) di belakang nginx (HTTPS, Cloudflare), PostgreSQL 16 + pgvector lokal |
 
 Pola beban: **1 alat IoT**, jadi request datang satu per satu (tidak paralel). Status sistem: prototipe.
 
@@ -27,10 +27,11 @@ Semua pengukuran berupa latensi satu kali inferensi (*batch* 1), input acak deng
 
 ### 2.1 Model pengenalan (ArcFace, input 112×112)
 
-| Model | Backbone | OpenVINO | ONNX Runtime | Ukuran file |
-|---|---|---|---|---|
-| `arcface_r50_fp16` | ResNet-50 | **130 ms** | 136–147 ms | 174 MB |
-| `arcface_webface42m` | ResNet-100 (103 layer konvolusi) | **245 ms** | 255 ms | 261 MB |
+| Model                | Backbone                         | OpenVINO   | ONNX Runtime | Ukuran file |
+| -------------------- | -------------------------------- | ---------- | ------------ | ----------- |
+| `arcface_r50_fp16`   | ResNet-50                        | **130 ms** | 136–147 ms   | 174 MB      |
+| `arcface_webface42m` | ResNet-100 (103 layer konvolusi) | **245 ms** | 255 ms       | 261 MB      |
+
 
 Backbone kedua file sudah dicek langsung dari graf ONNX (2 Desember 2026):
 

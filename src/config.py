@@ -127,6 +127,22 @@ class Settings:
     # Security
     api_token: Optional[str] = os.getenv("API_TOKEN")
 
+    # Attendance scans from IoT devices (POST /scans, docs/scan-flow.md)
+    # Shared HMAC key of all devices; empty => /scans rejects everything (fail-closed).
+    device_secret: str = os.getenv("DEVICE_SECRET", "")
+    device_timestamp_tolerance: int = int(os.getenv("DEVICE_TIMESTAMP_TOLERANCE", "300"))  # seconds
+    scan_max_images: int = int(os.getenv("SCAN_MAX_IMAGES", "4"))
+    scan_max_image_kb: int = int(os.getenv("SCAN_MAX_IMAGE_KB", "300"))
+    # Recognizer runs only on the N best frames that passed the quality check.
+    scan_embed_frames: int = int(os.getenv("SCAN_EMBED_FRAMES", "2"))
+
+    # Delivery of scan results to the web service. Empty URL => results stay in the
+    # outbox table and are not sent.
+    face_results_url: str = os.getenv("FACE_RESULTS_URL", "")
+    face_results_token: str = os.getenv("FACE_RESULTS_TOKEN", "")
+    face_results_timeout: float = float(os.getenv("FACE_RESULTS_TIMEOUT", "5"))
+    face_results_max_age_hours: float = float(os.getenv("FACE_RESULTS_MAX_AGE_HOURS", "24"))
+
     # Image Processing Defaults
     aligned_face_size: int = int(os.getenv("ALIGNED_FACE_SIZE", "112"))
     input_tensor_size: int = int(os.getenv("INPUT_TENSOR_SIZE", "640"))

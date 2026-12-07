@@ -1,0 +1,449 @@
+"""
+Tests for POST /scans: device HMAC auth, quality gate, outbox, delivery worker
+(fake pipeline + fake repositories, no models / PostgreSQL / network).
+"""
+
+import dataclasses
+import functools
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List
+
+import cv2
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.routers import scans
+from src.face.selector import select_primary_face
+from src.scan import delivery
+from src.scan.auth import DeviceAuthError, ReplayCache, sign, verify_request
+from src.scan.service import ScanConfig, build_payload, check_frames, process_scan
+from src.identification.service import Candidate, IdentifyResult
+
+from test_enrollment import CFG as ENROLL_CFG
+from test_enrollment import PERSON_A, PERSON_B, FakeRepo, _landmarks, _near
+
+SECRET = "3f9a0c" + "0" * 58  # 64-char hex, used as ASCII key
+RNG = np.random.default_rng(7)
+CENTER = [220.0, 120.0, 420.0, 360.0]
+SMALL = [300.0, 200.0, 350.0, 250.0]           # 50 px face => too_far
+LEFT, RIGHT = [170.0, 140.0, 310.0, 320.0], [330.0, 140.0, 470.0, 320.0]
+CFG = ScanConfig(quality=ENROLL_CFG.quality, consistency_threshold=0.35)
+NOW = 1_796_457_662
+
+
+def _jpeg(img: np.ndarray) -> bytes:
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 30])
+    assert ok
+    return buf.tobytes()
+
+
+SHARP = _jpeg(RNG.integers(0, 255, (480, 640, 3), dtype=np.uint8))
+FLAT = _jpeg(np.full((480, 640, 3), 128, np.uint8))  # Laplacian variance 0 => blurry
+
+
+class FakeScanPipeline:
+    """Detector returns preset boxes per frame (optionally custom landmarks)."""
+
+    rec_model_id = "face_recognition/test.onnx"
+    sim_threshold = 0.45
+
+    def __init__(self, boxes_per_frame, embeddings=(), landmarks_per_frame=None,
+                 scores_per_frame=None):
+        self.boxes = boxes_per_frame
+        self.lmks = landmarks_per_frame
+        self.scores = scores_per_frame
+        self.embedded_scores: List[float] = []
+        self.embeddings = list(embeddings)
+        self.detect_calls = 0
+        self.embed_calls = 0
+
+    def detect(self, img, conf_threshold=None, iou_threshold=None):
+        i = self.detect_calls
+        self.detect_calls += 1
+        b = np.array(self.boxes[i], dtype=np.float32).reshape(-1, 4)
+        if self.lmks is not None and self.lmks[i] is not None:
+            lmk = np.asarray(self.lmks[i], dtype=np.float32)
+        else:
+            lmk = np.stack([_landmarks(list(x)) for x in b]) if len(b) else None
+        score = 0.9 if self.scores is None else self.scores[i]
+        return b, np.full(len(b), score, dtype=np.float32), lmk
+
+    def select_primary(self, img, boxes, scores):
+        return select_primary_face(boxes, scores, img.shape)
+
+    def embed_face(self, img, box, score, landmarks=None):
+        emb = self.embeddings[self.embed_calls]
+        self.embed_calls += 1
+        self.embedded_scores.append(round(float(score), 2))
+        return {"embedding": emb, "confidence": score}
+
+
+class FakeOutbox:
+    """In-memory stand-in for src.db.outbox."""
+
+    def __init__(self) -> None:
+        self.rows: Dict[str, Dict] = {}
+
+    def enqueue(self, scan_id, device_id, captured_at, payload):
+        self.rows[scan_id] = {"device_id": device_id, "captured_at": captured_at,
+                              "payload": payload, "state": "pending", "attempts": 0,
+                              "created_at": datetime.now(timezone.utc), "delay": None}
+
+    def claim_due(self, limit, lease_seconds):
+        due = [(k, r) for k, r in self.rows.items() if r["state"] == "pending" and r["delay"] is None]
+        return [delivery_item(k, r) for k, r in due[:limit]]
+
+    def mark_delivered(self, scan_id):
+        self.rows[scan_id].update(state="delivered")
+        self.rows[scan_id]["attempts"] += 1
+
+    def mark_failed(self, scan_id, error):
+        self.rows[scan_id].update(state="failed", error=error)
+        self.rows[scan_id]["attempts"] += 1
+
+    def reschedule(self, scan_id, delay_seconds, error):
+        self.rows[scan_id].update(delay=delay_seconds, error=error)
+        self.rows[scan_id]["attempts"] += 1
+
+
+def delivery_item(scan_id, row):
+    from src.db.outbox import OutboxItem
+    return OutboxItem(scan_id, row["payload"], row["attempts"], row["created_at"])
+
+
+# ---------------------------------------------------------------------------
+# auth
+# ---------------------------------------------------------------------------
+def _verify(frames=(SHARP,), ts=str(NOW), device="ESP32-CAM-A1", cap="2026-12-05T08:01:02Z",
+            sig=None, cache=None, now=NOW, secret=SECRET):
+    sig = sign(SECRET, ts, device, cap, frames) if sig is None else sig
+    verify_request(secret, device, ts, sig, cap, frames, cache or ReplayCache(), 300, now=now)
+
+
+def test_signature_matches_documented_string_to_sign():
+    import hashlib
+    import hmac
+    frames = [b"abc", b"def"]
+    fh = hashlib.sha256(b"abcdef").hexdigest()
+    msg = f"{NOW}\nESP32-CAM-A1\n2026-12-05T08:01:02Z\n{fh}"
+    expected = hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
+    assert sign(SECRET, str(NOW), "ESP32-CAM-A1", "2026-12-05T08:01:02Z", frames) == expected
+
+
+def test_valid_signature_passes():
+    _verify()
+
+
+def test_uppercase_signature_is_accepted():
+    _verify(sig=sign(SECRET, str(NOW), "ESP32-CAM-A1", "2026-12-05T08:01:02Z", [SHARP]).upper())
+
+
+@pytest.mark.parametrize("change", ["device", "cap", "frames", "secret"])
+def test_tampered_request_is_rejected(change):
+    sig = sign(SECRET, str(NOW), "ESP32-CAM-A1", "2026-12-05T08:01:02Z", [SHARP])
+    kw = {"device": dict(device="ESP32-CAM-B2"), "cap": dict(cap="2026-12-05T09:00:00Z"),
+          "frames": dict(frames=(FLAT,)), "secret": dict(secret="other")}[change]
+    with pytest.raises(DeviceAuthError) as e:
+        _verify(sig=sig, **kw)
+    assert e.value.code == "invalid_signature"
+
+
+@pytest.mark.parametrize("missing", ["device", "ts", "sig"])
+def test_missing_header_is_invalid_signature(missing):
+    with pytest.raises(DeviceAuthError) as e:
+        verify_request(SECRET, None if missing == "device" else "A1",
+                       None if missing == "ts" else str(NOW),
+                       None if missing == "sig" else "0" * 64,
+                       "2026-12-05T08:01:02Z", [SHARP], ReplayCache(), now=NOW)
+    assert e.value.code == "invalid_signature"
+
+
+def test_old_timestamp_is_rejected():
+    with pytest.raises(DeviceAuthError) as e:
+        _verify(ts=str(NOW - 301))
+    assert e.value.code == "timestamp_out_of_range"
+
+
+def test_replay_is_rejected():
+    cache = ReplayCache()
+    _verify(cache=cache)
+    with pytest.raises(DeviceAuthError) as e:
+        _verify(cache=cache, now=NOW + 10)
+    assert e.value.code == "replayed_request"
+
+
+def test_empty_secret_rejects_everything():
+    with pytest.raises(DeviceAuthError) as e:
+        _verify(secret="")
+    assert e.value.code == "device_auth_disabled"
+
+
+# ---------------------------------------------------------------------------
+# quality gate
+# ---------------------------------------------------------------------------
+def test_only_two_best_frames_are_embedded():
+    pipe = FakeScanPipeline([[CENTER]] * 4, [_near(PERSON_A) for _ in range(2)],
+                            scores_per_frame=[0.6, 0.95, 0.7, 0.9])
+    r = check_frames(pipe, [SHARP] * 4, CFG)
+    assert r.status == "accepted" and r.frames_used == 2
+    assert pipe.embed_calls == 2 and pipe.embedded_scores == [0.95, 0.9]
+    assert abs(float(np.linalg.norm(r.embedding)) - 1.0) < 1e-5
+    assert float(r.embedding @ PERSON_A) > 0.8
+
+
+def test_embed_frame_limit_is_configurable():
+    cfg = dataclasses.replace(CFG, max_embed_frames=4)
+    pipe = FakeScanPipeline([[CENTER]] * 4, [_near(PERSON_A) for _ in range(4)])
+    assert check_frames(pipe, [SHARP] * 4, cfg).frames_used == 4
+
+
+def test_single_embedded_frame_skips_consistency():
+    cfg = dataclasses.replace(CFG, max_embed_frames=1)
+    pipe = FakeScanPipeline([[CENTER]] * 2, [_near(PERSON_A), _near(PERSON_B)],
+                            scores_per_frame=[0.9, 0.8])
+    r = check_frames(pipe, [SHARP] * 2, cfg)
+    assert r.status == "accepted" and r.frames_used == 1 and pipe.embed_calls == 1
+
+
+def test_bad_frames_are_skipped_if_one_passes():
+    pipe = FakeScanPipeline([[], [CENTER], [SMALL], [LEFT, RIGHT]], [_near(PERSON_A)])
+    r = check_frames(pipe, [SHARP] * 4, CFG)
+    assert r.status == "accepted" and r.frames_used == 1 and pipe.embed_calls == 1
+
+
+@pytest.mark.parametrize("boxes,frames,reason", [
+    ([[]] * 4, [SHARP] * 4, "no_face"),
+    ([[LEFT, RIGHT]] * 2, [SHARP] * 2, "multiple_faces"),
+    ([[SMALL]] * 2, [SHARP] * 2, "too_far"),
+    ([[CENTER]] * 2, [FLAT] * 2, "blurry"),
+    ([[]] * 2, [b"not a jpeg", b""], "invalid_image"),
+])
+def test_retake_reasons_and_no_recognizer(boxes, frames, reason):
+    pipe = FakeScanPipeline(boxes)
+    r = check_frames(pipe, frames, CFG)
+    assert r.status == "retake" and r.reason == reason
+    assert pipe.embed_calls == 0
+
+
+def test_reason_comes_from_frame_that_got_furthest():
+    pipe = FakeScanPipeline([[], [], [CENTER]])
+    r = check_frames(pipe, [SHARP, SHARP, FLAT], CFG)
+    assert r.reason == "blurry"
+
+
+def test_bad_pose():
+    lmk = _landmarks(CENTER).copy()
+    lmk[2, 0] += 90  # nose far to the side => large yaw
+    pipe = FakeScanPipeline([[CENTER]], landmarks_per_frame=[lmk[None]])
+    r = check_frames(pipe, [SHARP], CFG)
+    assert r.status == "retake" and r.reason == "bad_pose"
+
+
+def test_two_people_across_frames_is_inconsistent():
+    pipe = FakeScanPipeline([[CENTER]] * 2, [_near(PERSON_A), _near(PERSON_B)])
+    r = check_frames(pipe, [SHARP] * 2, CFG)
+    assert r.status == "retake" and r.reason == "inconsistent_identity"
+
+
+# ---------------------------------------------------------------------------
+# process_scan + payload
+# ---------------------------------------------------------------------------
+CAPTURED = datetime(2026, 12, 5, 8, 1, 2, tzinfo=timezone.utc)
+
+
+def test_accepted_scan_is_identified_and_enqueued():
+    repo = FakeRepo(stored={"A": [_near(PERSON_A) for _ in range(3)], "B": [_near(PERSON_B)]})
+    outbox, woke = FakeOutbox(), []
+    pipe = FakeScanPipeline([[CENTER]] * 2, [_near(PERSON_A) for _ in range(2)])
+    r = process_scan(pipe, [SHARP] * 2, "ESP32-CAM-A1", CAPTURED, cfg=CFG, repo=repo,
+                     outbox=outbox, on_enqueued=lambda: woke.append(1))
+    assert r.status == "accepted" and r.frames_used == 2 and woke == [1]
+    p = outbox.rows[r.scan_id]["payload"]
+    assert p["scan_id"] == r.scan_id and p["device_id"] == "ESP32-CAM-A1"
+    assert p["captured_at"] == "2026-12-05T08:01:02Z"
+    assert p["status"] == "match" and p["nim"] == "A" and p["candidates"] == []
+    assert p["needs_secondary_verification"] is False
+    assert p["model_id"] == "face_recognition/test.onnx" and p["frames_used"] == 2
+    assert "embedding" not in p
+
+
+def test_unregistered_face_is_still_enqueued_as_no_match():
+    outbox = FakeOutbox()
+    pipe = FakeScanPipeline([[CENTER]], [_near(PERSON_B)])
+    r = process_scan(pipe, [SHARP], "A1", CAPTURED, cfg=CFG,
+                     repo=FakeRepo(stored={"A": [_near(PERSON_A)]}), outbox=outbox)
+    assert r.status == "accepted"
+    assert outbox.rows[r.scan_id]["payload"]["status"] == "no_match"
+
+
+def test_retake_is_not_enqueued():
+    outbox = FakeOutbox()
+    r = process_scan(FakeScanPipeline([[]]), [SHARP], "A1", CAPTURED, cfg=CFG,
+                     repo=FakeRepo(), outbox=outbox)
+    assert r.status == "retake" and r.message == "Wajah tidak terlihat" and outbox.rows == {}
+
+
+def test_ambiguous_needs_secondary_verification():
+    res = IdentifyResult("ambiguous", None, 0.6, [Candidate("A", 0.6), Candidate("B", 0.58)],
+                         model_id="m")
+    p = build_payload("id", "A1", CAPTURED, res, 3)
+    assert p["needs_secondary_verification"] is True
+    assert p["candidates"] == [{"nim": "A", "similarity": 0.6}, {"nim": "B", "similarity": 0.58}]
+
+
+# ---------------------------------------------------------------------------
+# HTTP endpoint
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def api(monkeypatch):
+    outbox = FakeOutbox()
+    repo = FakeRepo(stored={"A": [_near(PERSON_A) for _ in range(3)]})
+    state = {"pipe": FakeScanPipeline([[CENTER]] * 4, [_near(PERSON_A) for _ in range(4)])}
+    monkeypatch.setattr(scans, "settings", dataclasses.replace(scans.settings, device_secret=SECRET))
+    monkeypatch.setattr(scans, "replay_cache", ReplayCache())
+    monkeypatch.setattr(scans, "get_loaded_pipeline", lambda: state["pipe"])
+    monkeypatch.setattr(scans, "process_scan",
+                        functools.partial(process_scan, cfg=CFG, repo=repo, outbox=outbox))
+    app = FastAPI()
+    app.include_router(scans.router)
+    return TestClient(app), outbox, state
+
+
+def _post(client, frames, cap="2026-12-05T08:01:02Z", device="ESP32-CAM-A1", ts=None, sig=None):
+    import time
+    ts = str(int(time.time())) if ts is None else ts
+    sig = sign(SECRET, ts, device, cap, frames) if sig is None else sig
+    return client.post(
+        "/scans",
+        data={"captured_at": cap},
+        files=[("image", (f"frame-{i}.jpg", f, "image/jpeg")) for i, f in enumerate(frames, 1)],
+        headers={"X-Device-Id": device, "X-Device-Timestamp": ts, "X-Device-Signature": sig},
+    )
+
+
+def test_api_accepted(api):
+    client, outbox, _ = api
+    r = _post(client, [SHARP] * 2)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "accepted" and body["frames_used"] == 2
+    assert set(body) == {"status", "scan_id", "frames_used"}
+    assert outbox.rows[body["scan_id"]]["payload"]["nim"] == "A"
+
+
+def test_api_retake(api):
+    client, _, state = api
+    state["pipe"] = FakeScanPipeline([[]])
+    r = _post(client, [SHARP])
+    assert r.status_code == 200
+    assert r.json() == {"status": "retake", "reason": "no_face", "message": "Wajah tidak terlihat"}
+
+
+def test_api_wrong_signature_is_401(api):
+    client, outbox, _ = api
+    r = _post(client, [SHARP], sig="0" * 64)
+    assert r.status_code == 401 and r.json()["detail"] == "invalid_signature"
+    assert outbox.rows == {}
+
+
+def test_api_replay_is_401(api):
+    import time
+    client = api[0]
+    ts = str(int(time.time()))
+    assert _post(client, [SHARP], ts=ts).status_code == 200
+    r = _post(client, [SHARP], ts=ts)
+    assert r.status_code == 401 and r.json()["detail"] == "replayed_request"
+
+
+def test_api_too_many_images_is_400(api):
+    assert _post(api[0], [SHARP] * 5).status_code == 400
+
+
+def test_api_bad_captured_at_is_400(api):
+    assert _post(api[0], [SHARP], cap="kemarin").status_code == 400
+    assert _post(api[0], [SHARP], cap="2026-12-05T08:01:02").status_code == 400  # no timezone
+
+
+def test_api_large_file_is_413(api):
+    big = SHARP + b"\0" * (300 * 1024)
+    r = _post(api[0], [big])
+    assert r.status_code == 413 and r.json()["detail"] == "file_too_large"
+
+
+def test_api_without_secret_is_503(api, monkeypatch):
+    monkeypatch.setattr(scans, "settings", dataclasses.replace(scans.settings, device_secret=""))
+    r = _post(api[0], [SHARP])
+    assert r.status_code == 503 and r.json()["detail"] == "device_auth_not_configured"
+
+
+def test_api_database_error_is_503(api, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("Database pool is not initialized")
+    monkeypatch.setattr(scans, "process_scan", boom)
+    r = _post(api[0], [SHARP])
+    assert r.status_code == 503 and r.json()["detail"] == "service_unavailable"
+
+
+def test_api_models_not_loaded_is_503(api, monkeypatch):
+    monkeypatch.setattr(scans, "get_loaded_pipeline", lambda: None)
+    assert _post(api[0], [SHARP]).status_code == 503
+
+
+# ---------------------------------------------------------------------------
+# delivery
+# ---------------------------------------------------------------------------
+def test_retry_schedule():
+    assert [delivery.retry_delay(n) for n in range(1, 8)] == [2, 10, 30, 120, 300, 600, 600]
+
+
+@pytest.mark.parametrize("code,verdict", [
+    (200, "delivered"), (201, "delivered"), (204, "delivered"), (409, "delivered"),
+    (400, "rejected"), (401, "rejected"), (422, "rejected"),
+    (500, "retry"), (502, "retry"), (503, "retry"),
+])
+def test_classify_status(code, verdict):
+    assert delivery.classify_status(code) == verdict
+
+
+def _worker_with(outbox, verdict, now=None):
+    sent: List[Dict] = []
+
+    def sender(payload):
+        sent.append(payload)
+        return delivery.SendResult(verdict, "HTTP x")
+    kw = {"now": now} if now else {}
+    return delivery.DeliveryWorker(sender, outbox=outbox, max_age_hours=24, **kw), sent
+
+
+@pytest.mark.parametrize("verdict,state", [("delivered", "delivered"), ("rejected", "failed")])
+def test_worker_final_states(verdict, state):
+    outbox = FakeOutbox()
+    outbox.enqueue("s1", "A1", CAPTURED, {"scan_id": "s1"})
+    worker, sent = _worker_with(outbox, verdict)
+    assert worker.process_once() == 1
+    assert sent == [{"scan_id": "s1"}] and outbox.rows["s1"]["state"] == state
+
+
+def test_worker_reschedules_with_backoff():
+    outbox = FakeOutbox()
+    outbox.enqueue("s1", "A1", CAPTURED, {"scan_id": "s1"})
+    outbox.rows["s1"]["attempts"] = 2
+    worker, _ = _worker_with(outbox, "retry")
+    worker.process_once()
+    assert outbox.rows["s1"]["state"] == "pending" and outbox.rows["s1"]["delay"] == 30
+
+
+def test_worker_gives_up_after_max_age():
+    outbox = FakeOutbox()
+    outbox.enqueue("s1", "A1", CAPTURED, {"scan_id": "s1"})
+    later = outbox.rows["s1"]["created_at"] + timedelta(hours=25)
+    worker, sent = _worker_with(outbox, "delivered", now=lambda: later)
+    worker.process_once()
+    assert sent == [] and outbox.rows["s1"]["state"] == "failed"
+
+
+def test_http_send_never_raises_on_connection_error():
+    r = delivery.http_send("http://127.0.0.1:9/face-results", "t", {"a": 1}, timeout=1)
+    assert r.verdict == "retry"

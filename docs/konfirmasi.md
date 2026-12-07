@@ -2,7 +2,7 @@
 
 Dokumen ini mencatat keputusan yang **sudah disepakati** dan **usulan yang masih didiskusikan** untuk alur absensi wajah. Tujuannya supaya tim methics (web service, aplikasi mahasiswa, IoT) punya pemahaman yang sama.
 
-> Terakhir diperbarui: 30 November 2026
+> Terakhir diperbarui: 7 Desember 2026. Alur scan dari ESP32-CAM sekarang lewat `POST /scans` di methics-face (lihat [`scan-flow.md`](scan-flow.md)); hasil identifikasi dikirim methics-face ke web service, bukan dijawab ke web service lewat `/identify`. Arti status di Bagian 3 tetap sama; padanan error 422 di alur baru adalah `retake` (`no_face`, `multiple_faces`).
 
 ---
 
@@ -12,7 +12,9 @@ Dokumen ini mencatat keputusan yang **sudah disepakati** dan **usulan yang masih
 |---|---|---|---|
 | 1 | Foto absensi berisi 2 wajah yang sama besar dan sama-sama di tengah | `/identify` membalas **HTTP 422** `"multiple faces"`; IoT meminta foto ulang | ✅ |
 | 2 | Mahasiswa yang belum register wajah | Selalu mendapat status **`no_match`** | ✅ |
-| 3 | Hasil `ambiguous` (wajah mirip 2 mahasiswa atau lebih) | Verifikasi lewat **QR Code** yang di-scan dengan aplikasi methics | 🟡 Usulan, masih didiskusikan |
+| 3 | Hasil `ambiguous` (wajah mirip 2 mahasiswa atau lebih) | Verifikasi lewat **QR Code** yang di-scan dengan aplikasi methics | ✅ (5 Des 2026) |
+| 4 | Hasil `twin` (kembar terdaftar) | Alur QR yang **sama** dengan `ambiguous` | ✅ (5 Des 2026) |
+| 5 | Cara IoT mengetahui hasil | IoT **polling** `GET /api/v1/scans/{scan_id}` ke web service (perangkat di belakang NAT) | ✅ (5 Des 2026) |
 
 ---
 
@@ -35,8 +37,8 @@ Setiap foto dari IoT dikirim web service methics ke `POST /identify`. methics-fa
 | Status | Artinya | Yang dilakukan methics |
 |---|---|---|
 | `match` | Wajah dikenali dengan yakin sebagai 1 NIM | Catat absensi NIM tersebut |
-| `twin` | Wajah cocok dengan mahasiswa yang terdaftar kembar | Perlu verifikasi tambahan (lihat catatan di Bagian 5) |
-| `ambiguous` | Wajah mirip **2 mahasiswa atau lebih** (bukan kembar), selisih skornya tipis | Verifikasi dengan QR Code (Bagian 4, usulan) |
+| `twin` | Wajah cocok dengan mahasiswa yang terdaftar kembar | Verifikasi dengan QR Code (Bagian 4) |
+| `ambiguous` | Wajah mirip **2 mahasiswa atau lebih** (bukan kembar), selisih skornya tipis | Verifikasi dengan QR Code (Bagian 4) |
 | `no_match` | Wajah tidak cocok dengan siapa pun, atau mahasiswa belum register | Tampilkan "Wajah tidak dikenali" |
 | **HTTP 422** `No face detected` | Tidak ada wajah di foto | Minta foto ulang |
 | **HTTP 422** `multiple faces` | Ada 2 wajah yang sama besar di tengah, jadi tidak jelas siapa yang absen | Minta foto ulang, satu orang saja di depan kamera |
@@ -45,7 +47,7 @@ Setiap foto dari IoT dikirim web service methics ke `POST /identify`. methics-fa
 
 ---
 
-## 4. Usulan: Verifikasi QR Code saat `ambiguous`
+## 4. Verifikasi QR Code saat `ambiguous` dan `twin`
 
 ### 4.1 Masalah yang diselesaikan
 
@@ -174,7 +176,7 @@ Opsional, kalau ingin lebih ketat: aplikasi juga mengirim lokasi (GPS) atau mema
 
 | Pihak | Tugas |
 |---|---|
-| **methics-face** | Mengembalikan status `ambiguous` + daftar kandidat. **Tidak perlu fitur tambahan**, semua logika QR ada di luar service ini. |
+| **methics-face** | Mengirim hasil scan (`ambiguous`/`twin` + daftar kandidat, `needs_secondary_verification: true`) ke web service lewat `POST /api/v1/face-results` (lihat `scan-flow.md`). Logika QR tetap di luar service ini. |
 | **Web service methics** | Membuat dan memvalidasi sesi verifikasi (token), mencatat absensi, mengirim status ke IoT dan aplikasi |
 | **IoT** | Menampilkan QR + hitung mundur, menampilkan hasil, kembali ke mode kamera |
 | **Aplikasi methics** | Wajib login, fitur scan QR, mengirim token + identitas login |
@@ -183,8 +185,8 @@ Opsional, kalau ingin lebih ketat: aplikasi juga mengirim lokasi (GPS) atau mema
 
 ## 5. Hal yang masih perlu didiskusikan
 
-1. **Disetujui atau tidak** alur QR untuk `ambiguous` (Bagian 4). Alternatifnya cukup foto ulang tanpa QR.
-2. **Status `twin` (kembar)**: apakah memakai alur QR yang sama? Usulannya **ya**, karena masalahnya sama (model tidak bisa membedakan kembar identik). Kandidatnya diisi anggota grup kembar.
+1. ~~Disetujui atau tidak alur QR untuk `ambiguous`~~ → **disetujui** (5 Des 2026).
+2. ~~Status `twin` memakai alur QR yang sama?~~ → **ya** (5 Des 2026); kandidatnya anggota grup kembar.
 3. **Lama masa berlaku QR**: 60 detik cukup? Terlalu singkat merepotkan mahasiswa, terlalu lama membuka celah titip absen.
-4. **Cara IoT mengetahui hasil scan**: IoT bertanya berkala ke web service (polling) atau web service mengirim notifikasi (WebSocket/MQTT)?
+4. ~~Cara IoT mengetahui hasil scan~~ → **polling** ke web service (`scan-flow.md` Bagian 6).
 5. **Kalau mahasiswa tidak membawa HP atau HP mati**: apakah ada jalur cadangan, misalnya dosen mengonfirmasi manual?

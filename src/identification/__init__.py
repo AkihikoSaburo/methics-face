@@ -7,6 +7,7 @@ from .service import (
     NoFaceError,
     decide,
     identify,
+    identify_embedding,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "NoFaceError",
     "decide",
     "identify",
+    "identify_embedding",
 ]

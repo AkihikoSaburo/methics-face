@@ -6,6 +6,7 @@ Integrated with Hugging Face Hub for real-time model cataloging & on-demand down
 Designed as a microservice backend for an attendance system.
 
 Endpoints:
+  POST /scans            — Attendance scan from an IoT camera (HMAC-signed, accepted/retake)
   POST /identify         — Identify the student in an attendance photo (1:N, returns NIM + status)
   POST /register         — Enroll a NIM from a short video into the service DB
   POST /register-image   — Enroll a NIM from 1-6 photos into the service DB (fail-fast)
@@ -27,9 +28,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from src import get_pipeline, settings
 from src.db import close_pool, init_pool
 from src.enrollment import EnrollmentConfig
+from src.scan import start_worker, stop_worker
 
 from . import deps
-from .routers import identify, models, register, subjects, system
+from .routers import identify, models, register, scans, subjects, system
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,8 @@ async def lifespan(app: FastAPI):
         logger.warning(
             "API_TOKEN is not configured or empty. All protected endpoints will fail-closed and reject requests."
         )
+    if not settings.device_secret:
+        logger.warning("DEVICE_SECRET is not configured. POST /scans will reject every request.")
     # Fail fast on invalid enrollment settings (e.g. ENROLL_CAMERA_RESOLUTION).
     camera = EnrollmentConfig.from_settings().camera
     logger.info(
@@ -70,9 +74,12 @@ async def lifespan(app: FastAPI):
 
     # Fail fast if the database is unreachable (restart policy / depends_on handle retries).
     init_pool()
+    # Sends stored scan results to the web service (no-op if FACE_RESULTS_URL is empty).
+    start_worker()
 
     yield
     logger.info("Shutting down Face Recognition API...")
+    stop_worker()
     close_pool()
 
 
@@ -103,6 +110,7 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 app.include_router(system.router)
 app.include_router(models.router)
+app.include_router(scans.router)
 app.include_router(identify.router)
 app.include_router(register.router)
 app.include_router(subjects.router)
