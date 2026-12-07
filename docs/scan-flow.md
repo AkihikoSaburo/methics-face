@@ -94,7 +94,7 @@ Token QR untuk `twin`/`ambiguous` **bukan** kredensial perangkat: itu kode sekal
 
 ### Secret perangkat
 
-Untuk tahap prototipe, **semua perangkat memakai satu secret yang sama** (`DEVICE_SECRET`), dibuat oleh Divisi Sistem Cerdas dan disimpan di konfigurasi server methics-face. Formatnya 64 karakter heksadesimal huruf kecil (`python -c "import secrets; print(secrets.token_hex(32))"`), diserahkan ke tim IoT lewat jalur pribadi. Belum ada pendaftaran perangkat: `device_id` hanya label yang diteruskan ke web service, tidak dicek ke daftar perangkat.
+Untuk tahap prototipe, **semua perangkat memakai satu secret yang sama** (`DEVICE_SECRET`), dibuat oleh Divisi Sistem Cerdas dan disimpan di konfigurasi server methics-face. Formatnya 64 karakter heksadesimal huruf kecil (`openssl rand -hex 32`), diserahkan ke tim IoT lewat jalur pribadi. Belum ada pendaftaran perangkat: `device_id` hanya label yang diteruskan ke web service, tidak dicek ke daftar perangkat.
 
 - Secret **tidak pernah dikirim** lewat jaringan saat scan. Perangkat hanya mengirim tanda tangan HMAC. Ini penting karena firmware saat ini memakai `setInsecure` (sertifikat server tidak diverifikasi), sehingga token yang dikirim apa adanya bisa disadap.
 - Secret perangkat **hanya** bisa memanggil `POST /scans`. Tidak bisa dipakai untuk `/register`, `/identify`, `/subjects`, dan endpoint lain (yang tetap memakai token API milik web service).
@@ -104,7 +104,7 @@ Untuk tahap prototipe, **semua perangkat memakai satu secret yang sama** (`DEVIC
 
 ### Tanda tangan request
 
-> **Diperbarui 7 Des 2026 (target, server belum disesuaikan):** dengan liveness, `string_to_sign` menjadi `timestamp\ndevice_id\ncaptured_at\ndistance_cm\nflash\nframes_sha256`, dan request mendapat field `distance_cm` serta `flash` (mis. `0101`). Detail untuk firmware ada di [`panduan-iot-scan.md`](panduan-iot-scan.md). Format di bawah ini adalah versi yang saat ini diimplementasikan server.
+> **Diperbarui 7 Des 2026:** untuk liveness, `string_to_sign` sekarang memuat `distance_cm` dan `flash`. Format lama (tanpa dua baris itu) ditolak dengan `invalid_signature`. Contoh kode firmware dan data uji ada di [`panduan-iot-scan.md`](panduan-iot-scan.md).
 
 Skemanya sama dengan yang sudah dipakai IoT untuk web service, dengan isi yang disesuaikan.
 
@@ -115,13 +115,14 @@ Skemanya sama dengan yang sudah dipakai IoT untuk web service, dengan isi yang d
 | `X-Device-Signature` | `hex(HMAC-SHA256(DEVICE_SECRET, string_to_sign))`, huruf kecil |
 
 ```
-string_to_sign = timestamp + "\n" + device_id + "\n" + captured_at + "\n" + frames_sha256
+string_to_sign = timestamp + "\n" + device_id + "\n" + captured_at + "\n" +
+                 distance_cm + "\n" + flash + "\n" + frames_sha256
 frames_sha256  = hex(SHA-256(byte foto ke-1 || byte foto ke-2 || ...)), huruf kecil, urut sesuai urutan field `image`
 ```
 
-Contoh: `1796457662\nESP32-CAM-A1\n2026-12-05T08:01:02Z\n9f2c...e1`
+Contoh: `1796457662\nESP32-CAM-A1\n2026-12-05T08:01:02Z\n28.4\n0101\n9f2c...e1`
 
-**Kunci HMAC adalah string secret apa adanya** (64 karakter ASCII), **bukan** hasil decode hex-nya. `captured_at` di `string_to_sign` harus sama persis (byte per byte) dengan nilai field `captured_at` yang dikirim. Contoh di ESP32 (mbedtls):
+**Kunci HMAC adalah string secret apa adanya** (64 karakter ASCII), **bukan** hasil decode hex-nya. `captured_at`, `distance_cm`, dan `flash` di `string_to_sign` harus sama persis (byte per byte) dengan nilai field yang dikirim. Bila `distance_cm` kosong, barisnya tetap ada sebagai string kosong (dua `\n` berurutan). Contoh di ESP32 (mbedtls):
 
 ```cpp
 mbedtls_md_hmac_starts(&ctx, (const uint8_t*)secret.c_str(), secret.length());
@@ -144,6 +145,8 @@ methics-face menolak request bila:
 | Field | Tipe | Wajib | Keterangan |
 |---|---|---|---|
 | `captured_at` | string | ya | Waktu foto diambil, RFC 3339 UTC, mis. `2026-12-05T08:01:02Z` |
+| `distance_cm` | string | ya* | Jarak HC-SR04 saat foto diambil dalam cm, mis. `28.4` (angka, maks. 2 desimal). *Kirim `""` bila pembacaan gagal |
+| `flash` | string | ya | Satu `0`/`1` per foto, urut sesuai `image` (`0` = tanpa flash, `1` = dengan flash), mis. `0101`. Panjangnya harus sama dengan jumlah `image` |
 | `image` | file JPEG | ya, 1–4 kali | Foto absensi. Disarankan **VGA 640x480**, maksimal **300 KB per foto** |
 
 Tidak ada `device_id` di body (sudah di header) dan tidak ada `class_id`.
@@ -198,7 +201,8 @@ Saran perilaku IoT saat `retake`: tampilkan `message`, jeda ±2 dtk, ambil ulang
 
 | HTTP | `detail` | Penyebab | Tindakan IoT |
 |---|---|---|---|
-| 400 | (pesan) | Field kurang, tidak ada foto, lebih dari 4 foto, `captured_at` salah format | Perbaiki firmware |
+| 400 | (pesan) | Tidak ada foto, lebih dari 4 foto, `captured_at`/`distance_cm` salah format, `flash` tidak sesuai jumlah foto | Perbaiki firmware |
+| 422 | (daftar field) | Field wajib (`captured_at`, `flash`, `image`) tidak dikirim | Perbaiki firmware |
 | 401 | `invalid_signature` / `timestamp_out_of_range` / `replayed_request` | Tanda tangan salah atau header `X-Device-*` tidak ada, jam perangkat tidak sinkron, atau request dikirim ulang persis sama | Cek secret dan NTP. Kirim ulang dengan timestamp baru |
 | 413 | `file_too_large` | Foto melebihi batas | Turunkan resolusi/kualitas JPEG |
 | 503 | `service_unavailable` | Model belum siap atau database bermasalah | Tampilkan "Layanan wajah tidak aktif", coba lagi beberapa detik kemudian (dengan timestamp baru) |

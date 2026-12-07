@@ -2,7 +2,7 @@
 
 Catatan serah-terima untuk sesi berikutnya. Baca ini + `.agents/rules/project.md` sebelum mulai.
 
-> Terakhir diperbarui: 7 Desember 2026. Fitur sampai benchmark LFW sudah di-commit (`e6af4cb`). **`POST /scans` + outbox + worker pengiriman ke web service sudah diimplementasikan (7 Des 2026), 153 tes lolos, belum di-commit dan belum di-deploy.** Kontrak alur ada di `docs/scan-flow.md`. **Berikutnya:** deploy + uji SQL outbox di PostgreSQL asli (Bagian 4, langkah 1).
+> Terakhir diperbarui: 7 Desember 2026. Fitur sampai benchmark LFW sudah di-commit (`e6af4cb`). **`POST /scans` + outbox + worker pengiriman ke web service sudah diimplementasikan (7 Des 2026), 168 tes lolos, belum di-commit dan belum di-deploy.** Kontrak alur ada di `docs/scan-flow.md`. **Berikutnya:** deploy + uji SQL outbox di PostgreSQL asli (Bagian 4, langkah 1).
 
 ## 0. Mulai dari sini
 
@@ -43,7 +43,7 @@ src/
   identification/ service.py (identify, identify_embedding, decide)
   scan/         auth.py (HMAC), service.py (cek kualitas + identifikasi), delivery.py (worker kirim)
   db/           schema.sql, pool.py, repository.py, outbox.py
-tests/          153 tes pytest (fake pipeline + fake repo, tanpa model/DB)
+tests/          168 tes pytest (fake pipeline + fake repo, tanpa model/DB)
   benchmark/    lfw.py (benchmark LFW, bukan tes pytest)
 bench/results/  hasil benchmark (JSON); bench/lfw dan bench/cache di-gitignore
 docs/           penjelasan.md (pendamping SRS), web-service.md (panduan web service),
@@ -79,9 +79,9 @@ docs/           penjelasan.md (pendamping SRS), web-service.md (panduan web serv
 - **Latar belakang:** cari di DB → kirim ke web service `POST /api/v1/face-results` (payload: `scan_id`, `device_id`, `captured_at`, `status`, `nim`, `similarity`, `candidates`, `needs_secondary_verification`, `model_id`, `frames_used`). Semua status dikirim, termasuk `no_match`. Hasil disimpan dulu di tabel **outbox** Postgres; kirim ulang bertahap sampai 24 jam. `2xx`/`409` = selesai, `4xx` lain = berhenti, `5xx`/timeout 5 dtk = ulangi. Auth: `Bearer METHICS_FACE_TOKEN` buatan web service.
 - `twin` **dan** `ambiguous` → verifikasi QR (web service membuat token QR). IoT polling `GET /api/v1/scans/{scan_id}` ke web service (bukan web service POST ke IoT, karena perangkat di belakang NAT).
 - `class_id` tidak dikirim IoT; usulan: web service menentukan kelas dari `device_id` + `captured_at`.
-- **Auth perangkat (diputuskan 7 Des 2026):** **satu `DEVICE_SECRET` bersama** untuk semua perangkat, dari `.env`; tidak pernah dikirim. Header `X-Device-Id`, `X-Device-Timestamp` (Unix detik, toleransi ±5 menit), `X-Device-Signature` = hex HMAC-SHA256(secret, `timestamp\ndevice_id\ncaptured_at\nframes_sha256`); tanda tangan yang sama ditolak (anti-replay). Secret hanya untuk `/scans`. `device_id` hanya label, tidak dicek ke daftar perangkat.
+- **Auth perangkat (diputuskan 7 Des 2026):** **satu `DEVICE_SECRET` bersama** untuk semua perangkat, dari `.env`; tidak pernah dikirim. Header `X-Device-Id`, `X-Device-Timestamp` (Unix detik, toleransi ±5 menit), `X-Device-Signature` = hex HMAC-SHA256(secret, `timestamp\ndevice_id\ncaptured_at\ndistance_cm\nflash\nframes_sha256`, format 6 baris sejak 7 Des 2026); tanda tangan yang sama ditolak (anti-replay). Secret hanya untuk `/scans`. `device_id` hanya label, tidak dicek ke daftar perangkat.
 - **Secret per perangkat + API `/devices`: ditunda** (user: belum perlu untuk saat ini). Format tanda tangan sengaja tetap sama supaya bisa ditambahkan nanti tanpa ubah firmware.
-- **Secret format hex** (`token_hex(32)`, disepakati user). **Kunci HMAC = string secret apa adanya (ASCII), tidak di-decode hex.**
+- **Secret format hex** (`openssl rand -hex 32`, 64 karakter hex huruf kecil, disepakati user). **Kunci HMAC = string secret apa adanya (ASCII), tidak di-decode hex.**
 - **Implementasi (7 Des):** `src/scan/{auth,service,delivery}.py`, `src/db/outbox.py`, tabel `scan_outbox`, `app/routers/scans.py`, `tests/test_scan.py`. Keputusan implementasi:
   - Identifikasi (1 kueri kNN pakai **rata-rata embedding** foto yang lolos) dikerjakan **sebelum** membalas `accepted`, lalu payload disimpan di outbox; yang di latar belakang hanya pengiriman. Jadi embedding tidak perlu disimpan.
   - ArcFace hanya pada 2 frame terbaik (`SCAN_EMBED_FRAMES`).
@@ -112,8 +112,8 @@ Detail: `docs/benchmark-model.md`.
 2. **Optimasi latensi `/scans`** (dicatat user 7 Des 2026, belum dikerjakan; efeknya lebih besar daripada ganti model):
    1. **SCRFD @320** (sekarang @640). Di jarak ≤ 30 cm wajah lebarnya ratusan piksel, jadi input 640 berlebihan; hemat ±58 ms per frame (77 → 19 ms di VPS). **Wajib cek recall di foto asli ESP32** dulu. Mengubah ukuran input = ubah `models_config.json` → perlu persetujuan user.
    2. ~~Jangan embed keempat frame~~ → **selesai 7 Des 2026**: `check_frames()` hanya meng-embed `SCAN_EMBED_FRAMES` (default 2) frame terbaik menurut `frame_rank()` (det_score × ketajaman). `frames_used` = jumlah frame yang di-embed. Dengan 1 frame, cek konsistensi dilewati. Saat kalibrasi: bandingkan skor ke NIM benar antara rata-rata 2 vs 4 frame; kalau selisih < 0,01, tetap 2. Alasan memilih 2: frame burst hampir identik, dan R100×2 (±490 ms) ≈ R50×4 (±520 ms), jadi membuka jalan ke R100.
-3. **Liveness** (diputuskan arah 7 Des 2026, kode belum): dokumen untuk IoT `docs/panduan-iot-scan.md` (kontrak firmware lengkap + liveness). Yang perlu dikerjakan di server agar cocok dengan dokumen itu:
-   1. Field baru `distance_cm` (string, boleh `""`) dan `flash` (mis. `0101`, panjang = jumlah foto); `string_to_sign` = `timestamp\ndevice_id\ncaptured_at\ndistance_cm\nflash\nframes_sha256` (sekarang server masih format 4 baris). Update `src/scan/auth.py`, router, tes, `scan-flow.md` Bagian 3–4.
+3. **Liveness** (diputuskan arah 7 Des 2026, baru langkah 1 yang dikerjakan): dokumen untuk IoT `docs/panduan-iot-scan.md` (kontrak firmware lengkap + liveness). Yang perlu dikerjakan di server agar cocok dengan dokumen itu:
+   1. ~~Field baru + format tanda tangan 6 baris~~ → **selesai 7 Des 2026**: `distance_cm` (Form, default `""`, angka ≤ 2 desimal atau kosong → selain itu 400) dan `flash` (wajib, `[01]+`, panjang = jumlah foto → selain itu 400), keduanya ikut `string_to_sign`. Divalidasi **setelah** cek tanda tangan. Nilainya baru dicatat di log, belum masuk payload outbox/web service. Tes memuat data uji dari `panduan-iot-scan.md` Bagian 4. Firmware dengan format lama → 401 `invalid_signature`.
    2. Pengenalan wajah: prioritaskan frame `flash=0` (register tanpa flash), frame `1` hanya fallback.
    3. Cek jarak: jarak antar mata dari landmark (px) × `distance_cm` / f → ukuran fisik (±6–7 cm untuk wajah asli; layar HP jauh lebih kecil). f dikalibrasi dari foto penggaris (data set A).
    4. Cek flash: bandingkan kecerahan area wajah pasangan 0/1 (wajah asli naik jelas + bayangan; layar HP hampir tidak naik + titik silau).

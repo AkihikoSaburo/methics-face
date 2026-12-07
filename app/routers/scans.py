@@ -6,6 +6,7 @@ DEVICE_SECRET (HMAC) instead, see src/scan/auth.py.
 """
 
 import logging
+import re
 from datetime import datetime
 from typing import List, Optional
 
@@ -24,6 +25,26 @@ router = APIRouter(tags=["Scans"])
 replay_cache = ReplayCache()
 
 
+_FLASH_RE = re.compile(r"^[01]+$")
+_DISTANCE_RE = re.compile(r"^[0-9]{1,4}(\.[0-9]{1,2})?$")
+
+
+def parse_distance_cm(value: str) -> Optional[float]:
+    """HC-SR04 reading in cm, e.g. ``28.4``; ``""`` (failed reading) -> None; 400 otherwise."""
+    if value == "":
+        return None
+    if not _DISTANCE_RE.match(value):
+        raise HTTPException(400, "distance_cm must be a number in cm (e.g. 28.4) or empty")
+    return float(value)
+
+
+def check_flash(value: str, n_images: int) -> str:
+    """One ``0``/``1`` per photo in upload order (e.g. ``0101``); 400 otherwise."""
+    if not _FLASH_RE.match(value) or len(value) != n_images:
+        raise HTTPException(400, "flash must have one 0/1 per image, e.g. 0101")
+    return value
+
+
 def parse_captured_at(value: str) -> datetime:
     """RFC 3339 timestamp with a timezone (e.g. 2026-12-05T08:01:02Z); 400 otherwise."""
     try:
@@ -40,7 +61,8 @@ def parse_captured_at(value: str) -> datetime:
     response_model=ScanResponse,
     response_model_exclude_none=True,
     responses={
-        400: {"description": "Missing/invalid fields, no photo, too many photos, bad captured_at"},
+        400: {"description": "Missing/invalid fields, no photo, too many photos, bad captured_at, "
+                             "bad distance_cm, flash not one 0/1 per image"},
         401: {"description": "`invalid_signature`, `timestamp_out_of_range` or `replayed_request`"},
         413: {"description": "`file_too_large`"},
         503: {"description": "`service_unavailable` (models/database) or `device_auth_not_configured`"},
@@ -48,11 +70,13 @@ def parse_captured_at(value: str) -> datetime:
 )
 def create_scan(
     captured_at: str = Form(..., description="When the photos were taken, RFC 3339 UTC"),
+    flash: str = Form(..., description="One 0/1 per image in upload order: 0 = no flash, 1 = flash, e.g. 0101"),
+    distance_cm: str = Form("", description="HC-SR04 distance in cm (e.g. 28.4); empty if the reading failed"),
     image: List[UploadFile] = File(..., description="1-4 attendance photos (JPEG, VGA)"),
     x_device_id: Optional[str] = Header(None, description="Device ID, e.g. ESP32-CAM-A1"),
     x_device_timestamp: Optional[str] = Header(None, description="Unix time in seconds"),
     x_device_signature: Optional[str] = Header(
-        None, description="hex HMAC-SHA256(DEVICE_SECRET, timestamp\\ndevice_id\\ncaptured_at\\nframes_sha256)"
+        None, description="hex HMAC-SHA256(DEVICE_SECRET, timestamp\\ndevice_id\\ncaptured_at\\ndistance_cm\\nflash\\nframes_sha256)"
     ),
 ) -> ScanResponse:
     """
@@ -81,13 +105,15 @@ def create_scan(
     try:
         verify_request(
             settings.device_secret, x_device_id, x_device_timestamp, x_device_signature,
-            captured_at, frames, replay_cache, settings.device_timestamp_tolerance,
+            captured_at, distance_cm, flash, frames, replay_cache, settings.device_timestamp_tolerance,
         )
     except DeviceAuthError as exc:
         logger.info("Rejected /scans from %r: %s", x_device_id, exc.code)
         raise HTTPException(401, exc.code)
 
     captured = parse_captured_at(captured_at)
+    distance = parse_distance_cm(distance_cm)
+    check_flash(flash, len(frames))
     pipeline = get_loaded_pipeline()
     if pipeline is None:
         raise HTTPException(503, "service_unavailable")
@@ -100,9 +126,11 @@ def create_scan(
 
     if outcome.status == "accepted":
         r = outcome.identification
-        logger.info("Scan %s from %s accepted: %s %s (%s frames)", outcome.scan_id,
-                    x_device_id, r.status, r.nim, outcome.frames_used)
+        logger.info("Scan %s from %s accepted: %s %s (%s frames, distance=%s cm, flash=%s)",
+                    outcome.scan_id, x_device_id, r.status, r.nim, outcome.frames_used,
+                    distance, flash)
         return ScanResponse(status="accepted", scan_id=outcome.scan_id,
                             frames_used=outcome.frames_used)
-    logger.info("Scan from %s: retake (%s)", x_device_id, outcome.reason)
+    logger.info("Scan from %s: retake (%s, distance=%s cm, flash=%s)",
+                x_device_id, outcome.reason, distance, flash)
     return ScanResponse(status="retake", reason=outcome.reason, message=outcome.message)

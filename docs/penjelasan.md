@@ -377,7 +377,7 @@ Endpoint ini dipanggil langsung oleh **ESP32-CAM**, bukan oleh web service. Kont
 
 #### 1. Autentikasi Perangkat:
 - Seluruh perangkat berbagi satu kunci rahasia `DEVICE_SECRET` (64 karakter heksadesimal) yang disimpan di konfigurasi server dan di NVS perangkat. Kunci ini **tidak pernah dikirim** melalui jaringan.
-- Perangkat mengirim header `X-Device-Id`, `X-Device-Timestamp` (waktu Unix dalam detik), dan `X-Device-Signature` = HMAC-SHA256(`DEVICE_SECRET`, `timestamp\ndevice_id\ncaptured_at\nframes_sha256`), dengan `frames_sha256` adalah SHA-256 dari seluruh byte foto secara berurutan.
+- Perangkat mengirim header `X-Device-Id`, `X-Device-Timestamp` (waktu Unix dalam detik), dan `X-Device-Signature` = HMAC-SHA256(`DEVICE_SECRET`, `timestamp\ndevice_id\ncaptured_at\ndistance_cm\nflash\nframes_sha256`), dengan `frames_sha256` adalah SHA-256 dari seluruh byte foto secara berurutan. Field `distance_cm` (jarak HC-SR04, boleh kosong) dan `flash` (mis. `0101`, satu karakter per foto) disiapkan untuk pemeriksaan *liveness*; saat ini nilainya baru dicatat di log.
 - Permintaan ditolak (`401`) apabila tanda tangan tidak cocok, selisih waktu perangkat dan server melebihi `DEVICE_TIMESTAMP_TOLERANCE` (bawaan 5 menit), atau tanda tangan yang sama telah dipakai sebelumnya (*anti-replay*). Daftar tanda tangan yang telah dipakai disimpan di memori proses.
 - Apabila `DEVICE_SECRET` belum dikonfigurasi, seluruh permintaan ditolak (`503 device_auth_not_configured`, *fail-closed*).
 

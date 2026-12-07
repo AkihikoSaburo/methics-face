@@ -4,7 +4,7 @@ Untuk: **Divisi IoT**. Dari: **Divisi Sistem Cerdas (methics-face)**. Tanggal: 7
 
 Dokumen ini menjelaskan apa yang perlu diubah di firmware supaya ESP32-CAM mengirim foto absensi **langsung ke methics-face**, termasuk dua pemeriksaan **liveness** (anti wajah di layar HP): **jarak ultrasonik** dan **pasangan foto tanpa/dengan flash**. Kontrak lengkap tiga pihak (IoT, methics-face, web service) ada di [`scan-flow.md`](scan-flow.md).
 
-> **Status server:** `POST /scans` sudah ada di methics-face. Field liveness (`distance_cm`, `flash`) dan format tanda tangan di dokumen ini **sedang ditambahkan** di server; kami kabari kalau sudah siap diuji. Pada tahap awal, hasil liveness **hanya dicatat, tidak menolak siapa pun** (lihat Bagian 6).
+> **Status server (7 Des 2026):** `POST /scans` di methics-face sudah menerima field `distance_cm` dan `flash` serta memakai format tanda tangan di dokumen ini (data uji Bagian 4 sudah lolos di server). Pemeriksaan liveness-nya sendiri **belum aktif**: nilainya baru dicatat di log. Saat diaktifkan pun, tahap awal hanya mencatat hasil dan tidak menolak siapa pun (lihat Bagian 6).
 
 ---
 
@@ -201,7 +201,8 @@ Kalau firmware menghasilkan dua nilai terakhir yang sama persis, implementasi HM
 
 | HTTP | `detail` | Arti | Tindakan |
 |---|---|---|---|
-| 400 | (pesan) | Field kurang/salah format, jumlah foto salah, `flash` tidak sesuai jumlah foto | Perbaiki firmware |
+| 400 | (pesan) | Field salah format, jumlah foto salah, `flash` tidak sesuai jumlah foto | Perbaiki firmware |
+| 422 | (daftar field) | Field wajib (`captured_at`, `flash`, `image`) tidak dikirim | Perbaiki firmware |
 | 401 | `invalid_signature` | Tanda tangan salah atau header `X-Device-*` tidak ada | Cek secret dan `string_to_sign` (pakai data uji Bagian 4) |
 | 401 | `timestamp_out_of_range` | Jam perangkat beda > 5 menit dari server | Sinkronkan NTP, kirim ulang dengan timestamp baru |
 | 401 | `replayed_request` | Tanda tangan yang sama dikirim dua kali | Kirim ulang dengan timestamp baru |

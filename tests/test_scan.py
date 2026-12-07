@@ -117,9 +117,18 @@ def delivery_item(scan_id, row):
 # auth
 # ---------------------------------------------------------------------------
 def _verify(frames=(SHARP,), ts=str(NOW), device="ESP32-CAM-A1", cap="2026-12-05T08:01:02Z",
-            sig=None, cache=None, now=NOW, secret=SECRET):
-    sig = sign(SECRET, ts, device, cap, frames) if sig is None else sig
-    verify_request(secret, device, ts, sig, cap, frames, cache or ReplayCache(), 300, now=now)
+            dist="28.4", flash="0", sig=None, cache=None, now=NOW, secret=SECRET):
+    sig = sign(SECRET, ts, device, cap, dist, flash, frames) if sig is None else sig
+    verify_request(secret, device, ts, sig, cap, dist, flash, frames, cache or ReplayCache(), 300,
+                   now=now)
+
+
+def _sig(**kw):
+    args = dict(ts=str(NOW), device="ESP32-CAM-A1", cap="2026-12-05T08:01:02Z", dist="28.4",
+                flash="0", frames=[SHARP])
+    args.update(kw)
+    return sign(SECRET, args["ts"], args["device"], args["cap"], args["dist"], args["flash"],
+                args["frames"])
 
 
 def test_signature_matches_documented_string_to_sign():
@@ -127,9 +136,30 @@ def test_signature_matches_documented_string_to_sign():
     import hmac
     frames = [b"abc", b"def"]
     fh = hashlib.sha256(b"abcdef").hexdigest()
-    msg = f"{NOW}\nESP32-CAM-A1\n2026-12-05T08:01:02Z\n{fh}"
+    msg = f"{NOW}\nESP32-CAM-A1\n2026-12-05T08:01:02Z\n28.4\n01\n{fh}"
     expected = hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
-    assert sign(SECRET, str(NOW), "ESP32-CAM-A1", "2026-12-05T08:01:02Z", frames) == expected
+    assert sign(SECRET, str(NOW), "ESP32-CAM-A1", "2026-12-05T08:01:02Z", "28.4", "01",
+                frames) == expected
+
+
+def test_signature_matches_iot_guide_test_vector():
+    """Data uji in docs/panduan-iot-scan.md, Bagian 4: firmware must produce these values."""
+    from src.scan.auth import frames_sha256
+    secret = "0123456789abcdef" * 4
+    frames = [f"frame-{i}".encode() for i in range(1, 5)]
+    assert frames_sha256(frames) == "86ed9b6c6a5d1fcf3265ad237e8ea4af9f35c5c6b05df8f1ce6eeda8271d6dfb"
+    assert sign(secret, "1796457662", "ESP32-CAM-A1", "2026-12-05T08:01:02Z", "28.4", "0101",
+                frames) == "4bca46357e35834e629ec16782a2c5203aa2657393e32fe2198ab9c8519a73f1"
+
+
+def test_empty_distance_is_signed_as_empty_line():
+    import hashlib
+    import hmac
+    fh = hashlib.sha256(SHARP).hexdigest()
+    msg = f"{NOW}\nESP32-CAM-A1\n2026-12-05T08:01:02Z\n\n0\n{fh}"
+    expected = hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
+    assert _sig(dist="") == expected
+    _verify(dist="")
 
 
 def test_valid_signature_passes():
@@ -137,13 +167,14 @@ def test_valid_signature_passes():
 
 
 def test_uppercase_signature_is_accepted():
-    _verify(sig=sign(SECRET, str(NOW), "ESP32-CAM-A1", "2026-12-05T08:01:02Z", [SHARP]).upper())
+    _verify(sig=_sig().upper())
 
 
-@pytest.mark.parametrize("change", ["device", "cap", "frames", "secret"])
+@pytest.mark.parametrize("change", ["device", "cap", "dist", "flash", "frames", "secret"])
 def test_tampered_request_is_rejected(change):
-    sig = sign(SECRET, str(NOW), "ESP32-CAM-A1", "2026-12-05T08:01:02Z", [SHARP])
+    sig = _sig()
     kw = {"device": dict(device="ESP32-CAM-B2"), "cap": dict(cap="2026-12-05T09:00:00Z"),
+          "dist": dict(dist="12.0"), "flash": dict(flash="1"),
           "frames": dict(frames=(FLAT,)), "secret": dict(secret="other")}[change]
     with pytest.raises(DeviceAuthError) as e:
         _verify(sig=sig, **kw)
@@ -156,7 +187,8 @@ def test_missing_header_is_invalid_signature(missing):
         verify_request(SECRET, None if missing == "device" else "A1",
                        None if missing == "ts" else str(NOW),
                        None if missing == "sig" else "0" * 64,
-                       "2026-12-05T08:01:02Z", [SHARP], ReplayCache(), now=NOW)
+                       "2026-12-05T08:01:02Z", "28.4", "0", [SHARP], ReplayCache(),
+                           now=NOW)
     assert e.value.code == "invalid_signature"
 
 
@@ -311,13 +343,15 @@ def api(monkeypatch):
     return TestClient(app), outbox, state
 
 
-def _post(client, frames, cap="2026-12-05T08:01:02Z", device="ESP32-CAM-A1", ts=None, sig=None):
+def _post(client, frames, cap="2026-12-05T08:01:02Z", device="ESP32-CAM-A1", ts=None, sig=None,
+          dist="28.4", flash=None):
     import time
     ts = str(int(time.time())) if ts is None else ts
-    sig = sign(SECRET, ts, device, cap, frames) if sig is None else sig
+    flash = "01" * (len(frames) // 2) + "0" * (len(frames) % 2) if flash is None else flash
+    sig = sign(SECRET, ts, device, cap, dist, flash, frames) if sig is None else sig
     return client.post(
         "/scans",
-        data={"captured_at": cap},
+        data={"captured_at": cap, "distance_cm": dist, "flash": flash},
         files=[("image", (f"frame-{i}.jpg", f, "image/jpeg")) for i, f in enumerate(frames, 1)],
         headers={"X-Device-Id": device, "X-Device-Timestamp": ts, "X-Device-Signature": sig},
     )
@@ -364,6 +398,46 @@ def test_api_too_many_images_is_400(api):
 def test_api_bad_captured_at_is_400(api):
     assert _post(api[0], [SHARP], cap="kemarin").status_code == 400
     assert _post(api[0], [SHARP], cap="2026-12-05T08:01:02").status_code == 400  # no timezone
+
+
+def test_api_empty_distance_is_accepted(api):
+    r = _post(api[0], [SHARP], dist="")
+    assert r.status_code == 200 and r.json()["status"] == "accepted"
+
+
+@pytest.mark.parametrize("dist", ["abc", "-3", "28,4", "1e3"])
+def test_api_bad_distance_is_400(api, dist):
+    assert _post(api[0], [SHARP], dist=dist).status_code == 400
+
+
+@pytest.mark.parametrize("flash", ["01", "2", "0101", "o"])
+def test_api_flash_not_matching_images_is_400(api, flash):
+    assert _post(api[0], [SHARP], flash=flash).status_code == 400
+
+
+def test_api_missing_flash_is_rejected(api):
+    import time
+    ts = str(int(time.time()))
+    r = api[0].post(
+        "/scans",
+        data={"captured_at": "2026-12-05T08:01:02Z"},
+        files=[("image", ("f.jpg", SHARP, "image/jpeg"))],
+        headers={"X-Device-Id": "ESP32-CAM-A1", "X-Device-Timestamp": ts,
+                 "X-Device-Signature": "0" * 64},
+    )
+    assert r.status_code == 422
+
+
+def test_api_old_signature_format_is_401(api):
+    """Firmware still signing timestamp/device_id/captured_at/frames_sha256 only."""
+    import hashlib
+    import hmac
+    import time
+    ts = str(int(time.time()))
+    msg = f"{ts}\nESP32-CAM-A1\n2026-12-05T08:01:02Z\n{hashlib.sha256(SHARP).hexdigest()}"
+    old = hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
+    r = _post(api[0], [SHARP], ts=ts, sig=old, flash="0")
+    assert r.status_code == 401 and r.json()["detail"] == "invalid_signature"
 
 
 def test_api_large_file_is_413(api):

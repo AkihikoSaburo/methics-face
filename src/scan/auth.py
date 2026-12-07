@@ -4,7 +4,9 @@ Device authentication for POST /scans (docs/scan-flow.md, Bagian 3).
 All devices share one secret (DEVICE_SECRET). The secret is never sent; the
 device signs each request with HMAC-SHA256 over
 
-    timestamp \\n device_id \\n captured_at \\n frames_sha256
+    timestamp \\n device_id \\n captured_at \\n distance_cm \\n flash \\n frames_sha256
+
+(docs/panduan-iot-scan.md, Bagian 4). ``distance_cm`` may be the empty string.
 
 The HMAC key is the secret string itself as ASCII/UTF-8 bytes (a 64-char hex
 string is NOT hex-decoded). A signature is accepted once (anti-replay) and only
@@ -39,15 +41,17 @@ def frames_sha256(frames: Sequence[bytes]) -> str:
     return h.hexdigest()
 
 
-def string_to_sign(timestamp: str, device_id: str, captured_at: str, frames_hash: str) -> str:
-    """The exact text the device signs."""
-    return f"{timestamp}\n{device_id}\n{captured_at}\n{frames_hash}"
+def string_to_sign(timestamp: str, device_id: str, captured_at: str, distance_cm: str,
+                   flash: str, frames_hash: str) -> str:
+    """The exact text the device signs (form values byte for byte as sent)."""
+    return f"{timestamp}\n{device_id}\n{captured_at}\n{distance_cm}\n{flash}\n{frames_hash}"
 
 
-def sign(secret: str, timestamp: str, device_id: str, captured_at: str,
-         frames: Sequence[bytes]) -> str:
+def sign(secret: str, timestamp: str, device_id: str, captured_at: str, distance_cm: str,
+         flash: str, frames: Sequence[bytes]) -> str:
     """Compute the signature a device must send (lowercase hex). Used by tests and tools."""
-    msg = string_to_sign(timestamp, device_id, captured_at, frames_sha256(frames))
+    msg = string_to_sign(timestamp, device_id, captured_at, distance_cm, flash,
+                         frames_sha256(frames))
     return hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -78,6 +82,8 @@ def verify_request(
     timestamp: Optional[str],
     signature: Optional[str],
     captured_at: str,
+    distance_cm: str,
+    flash: str,
     frames: Sequence[bytes],
     replay_cache: ReplayCache,
     tolerance_seconds: int = 300,
@@ -100,7 +106,7 @@ def verify_request(
     if not _SIGNATURE_RE.match(sig):
         raise DeviceAuthError("invalid_signature")
 
-    expected = sign(secret, timestamp, device_id, captured_at, frames)
+    expected = sign(secret, timestamp, device_id, captured_at, distance_cm, flash, frames)
     if not hmac.compare_digest(expected, sig):
         raise DeviceAuthError("invalid_signature")
 

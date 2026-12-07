@@ -122,7 +122,7 @@ API ini menggunakan autentikasi **Bearer Token** untuk mengamankan seluruh endpo
    # Edit .env lalu atur API_TOKEN=<token_anda>
    export API_TOKEN="<token_anda>"
    ```
-3. Untuk `POST /scans`: isi `DEVICE_SECRET` (`python -c "import secrets; print(secrets.token_hex(32))"`), serta `FACE_RESULTS_URL` dan `FACE_RESULTS_TOKEN` dari tim web service. Selama `FACE_RESULTS_URL` kosong, hasil scan hanya disimpan di tabel `scan_outbox`.
+3. Untuk `POST /scans`: isi `DEVICE_SECRET` (`openssl rand -hex 32`), serta `FACE_RESULTS_URL` dan `FACE_RESULTS_TOKEN` dari tim web service. Selama `FACE_RESULTS_URL` kosong, hasil scan hanya disimpan di tabel `scan_outbox`.
 
 ### Cara Menjalankan:
 ```bash
