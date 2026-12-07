@@ -90,7 +90,8 @@ class Settings:
     duplicate_threshold: float = float(os.getenv("DUPLICATE_THRESHOLD", "0.50"))
     enroll_consistency_threshold: float = float(os.getenv("ENROLL_CONSISTENCY_THRESHOLD", "0.35"))
     min_face_size: float = float(os.getenv("MIN_FACE_SIZE", "80"))
-    blur_threshold: float = float(os.getenv("BLUR_THRESHOLD", "60"))
+    # Contrast-normalized sharpness (src/face/quality.py blur_score), not plain Laplacian variance.
+    blur_threshold: float = float(os.getenv("BLUR_THRESHOLD", "35"))
     enroll_max_yaw: float = float(os.getenv("ENROLL_MAX_YAW", "45"))
     enroll_max_pitch: float = float(os.getenv("ENROLL_MAX_PITCH", "35"))
     enroll_min_embeddings: int = int(os.getenv("ENROLL_MIN_EMBEDDINGS", "3"))

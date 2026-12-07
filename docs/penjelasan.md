@@ -170,7 +170,7 @@ Pada pendaftaran, wajah utama dinilai kualitasnya sebelum ArcFace dijalankan (mo
 | Pemeriksaan | Cara Pengukuran | Ambang Default |
 | :--- | :--- | :--- |
 | Ukuran wajah | Sisi terpendek *bounding box* (piksel) | ≥ `MIN_FACE_SIZE` = 80 px |
-| Ketajaman | Variansi Laplacian pada potongan wajah yang diubah ke $112 \times 112$ | ≥ `BLUR_THRESHOLD` = 60 |
+| Ketajaman | $1000 \times \mathrm{Var}(\text{Laplacian}) / \mathrm{Var}(\text{intensitas})$ pada potongan wajah yang diubah ke $112 \times 112$ (dinormalkan terhadap kontras, sehingga foto gelap yang tajam tidak dianggap buram) | ≥ `BLUR_THRESHOLD` = 35 |
 | Menoleh (*yaw*) | Estimasi geometris dari posisi hidung terhadap kedua mata | ≤ `ENROLL_MAX_YAW` = 45° |
 | Mendongak/menunduk (*pitch*) | Estimasi geometris dari posisi hidung di antara garis mata dan mulut | ≤ `ENROLL_MAX_PITCH` = 35° |
 
@@ -468,7 +468,7 @@ Seluruh nilai berikut masih bersifat usulan dan akan dikalibrasi dengan data asl
 | `DUPLICATE_THRESHOLD` | `0.50` | Ambang kemiripan terhadap NIM lain untuk status `possible_duplicate`. |
 | `ENROLL_CONSISTENCY_THRESHOLD` | `0.35` | Kemiripan minimum antar-embedding dari orang yang sama. |
 | `MIN_FACE_SIZE` | `80` | Ukuran wajah minimum (piksel) saat pendaftaran. |
-| `BLUR_THRESHOLD` | `60` | Ketajaman minimum (variansi Laplacian) saat pendaftaran. |
+| `BLUR_THRESHOLD` | `35` | Ketajaman minimum (variansi Laplacian yang dinormalkan terhadap kontras) saat pendaftaran dan scan. |
 | `ENROLL_MAX_YAW` / `ENROLL_MAX_PITCH` | `45` / `35` | Batas pose kepala (derajat) saat pendaftaran. |
 | `ENROLL_CAMERA_RESOLUTION` | `640x480` | Resolusi kamera absensi (ESP32-CAM, mode VGA); citra pendaftaran diperkecil ke ukuran ini. `off` menonaktifkan. |
 | `ENROLL_JPEG_QUALITY` | `0` | Kualitas re-encode JPEG (1–100) untuk meniru kompresi ESP32-CAM; `0` = mati. |

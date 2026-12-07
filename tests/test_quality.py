@@ -50,6 +50,25 @@ def test_nose_up_gives_positive_pitch():
     assert pitch > 10
 
 
+def test_blur_ignores_brightness_and_contrast():
+    from src.face.quality import blur_score
+    rng = np.random.default_rng(3)
+    base = cv2.GaussianBlur(rng.integers(0, 256, (200, 200)).astype(np.float32), (0, 0), 1.0)
+    base = (base - base.mean()) / base.std()
+    box = np.array([20, 20, 180, 180], np.float32)
+
+    def img(mean, std):
+        g = np.clip(base * std + mean, 0, 255).astype(np.uint8)
+        return cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+
+    bright, dark = blur_score(img(128, 50), box), blur_score(img(30, 15), box)
+    assert abs(bright - dark) / bright < 0.15          # same sharpness, very different light
+    soft = cv2.GaussianBlur(img(30, 15), (0, 0), 2.0)
+    assert blur_score(soft, box) < 0.5 * dark          # real blur still lowers it
+    flat = np.full((200, 200, 3), 128, np.uint8)
+    assert blur_score(flat, box) == 0.0
+
+
 def test_blur_and_size_measured():
     rng = np.random.default_rng(0)
     sharp = rng.integers(0, 255, (300, 300, 3), dtype=np.uint8)

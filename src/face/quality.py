@@ -26,6 +26,8 @@ _FRONTAL_NOSE_T = float(
     / (ARCFACE_DST_112[3:, 1].mean() - ARCFACE_DST_112[:2, 1].mean())
 )
 _BLUR_SIZE = 112        # face crop is resized to this before measuring blur
+_BLUR_SCALE = 1000.0    # blur = 1000 * var(Laplacian) / var(intensity)
+_BLUR_MIN_VAR = 25.0    # intensity variance floor (std 5): an almost flat crop is not "sharp"
 _POSE_LABEL_DEG = 15.0  # |angle| above this gets a non-"front" pose label
 
 
@@ -34,7 +36,7 @@ class QualityThresholds:
     """Limits a face must meet to be used for enrollment."""
 
     min_face_size: float = 80.0   # px, shorter side of the bbox
-    blur_threshold: float = 60.0  # min variance of Laplacian on the face crop
+    blur_threshold: float = 35.0  # min contrast-normalized sharpness (see blur_score)
     max_yaw: float = 45.0         # degrees
     max_pitch: float = 35.0       # degrees
 
@@ -45,7 +47,7 @@ class FaceQuality:
 
     face_size: float              # px, shorter side of the bbox
     det_score: float
-    blur: float                   # variance of Laplacian (higher = sharper)
+    blur: float                   # contrast-normalized sharpness (higher = sharper)
     yaw: Optional[float]          # degrees, + = nose toward image right; None without landmarks
     pitch: Optional[float]        # degrees, + = looking up; None without landmarks
     pose: Optional[str]           # front | left | right | up | down (image orientation)
@@ -89,7 +91,15 @@ def pose_label(yaw: float, pitch: float, limit: float = _POSE_LABEL_DEG) -> str:
 
 
 def blur_score(img_bgr: np.ndarray, bbox: np.ndarray) -> float:
-    """Variance of the Laplacian on the face crop resized to a fixed size."""
+    """
+    Sharpness of the face crop (resized to a fixed size), independent of contrast:
+    ``1000 * var(Laplacian) / var(intensity)``.
+
+    The plain variance of the Laplacian grows with the square of the contrast, so
+    a sharp but dark/low-contrast ESP32-CAM photo scored like a blurry one
+    (samples 8 Des 2026: plain 18-20, normalized 49-60; the same photo blurred with
+    sigma 1.5 / 3 px: 27 / 14). Rough scale: LFW faces median ~74, 10th pct ~36.
+    """
     h, w = img_bgr.shape[:2]
     x1, y1, x2, y2 = (int(round(v)) for v in bbox[:4])
     x1, y1 = max(0, x1), max(0, y1)
@@ -98,7 +108,9 @@ def blur_score(img_bgr: np.ndarray, bbox: np.ndarray) -> float:
         return 0.0
     crop = cv2.cvtColor(img_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
     crop = cv2.resize(crop, (_BLUR_SIZE, _BLUR_SIZE), interpolation=cv2.INTER_AREA)
-    return float(cv2.Laplacian(crop, cv2.CV_64F).var())
+    crop = crop.astype(np.float64)
+    lap_var = float(cv2.Laplacian(crop, cv2.CV_64F).var())
+    return _BLUR_SCALE * lap_var / max(float(crop.var()), _BLUR_MIN_VAR)
 
 
 def assess_face(
