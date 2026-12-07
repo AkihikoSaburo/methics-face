@@ -535,6 +535,19 @@ def test_worker_gives_up_after_max_age():
     assert sent == [] and outbox.rows["s1"]["state"] == "failed"
 
 
+def test_http_send_keeps_error_body(monkeypatch):
+    import io
+    import urllib.error
+
+    def fake_urlopen(req, timeout):
+        body = io.BytesIO(b'{"error": {"code": "validation_error",\n "field": "captured_at"}}')
+        raise urllib.error.HTTPError(req.full_url, 422, "Unprocessable", {}, body)
+    monkeypatch.setattr(delivery.urllib.request, "urlopen", fake_urlopen)
+    r = delivery.http_send("https://ws/face-results", "t", {"a": 1}, timeout=1)
+    assert r.verdict == "rejected"
+    assert r.detail == 'HTTP 422: {"error": {"code": "validation_error", "field": "captured_at"}}'
+
+
 def test_http_send_never_raises_on_connection_error():
     r = delivery.http_send("http://127.0.0.1:9/face-results", "t", {"a": 1}, timeout=1)
     assert r.verdict == "retry"
@@ -624,6 +637,22 @@ def test_flash_pairs_need_a_face_in_both_frames():
     r = assess_liveness([_ff(0, off), _ff(1, on), _ff(2, off)], "0101", None, LCFG)
     assert r.flash_pairs == 1  # frame 3 has no face
     assert assess_liveness([_ff(0, off), _ff(1, off)], "00", None, LCFG).flash == "skipped"
+
+
+def test_flash_pairs_work_in_either_order():
+    off = _face_img(70)
+    on = np.clip(off.astype(np.float32) * 1.7, 0, 254).astype(np.uint8)
+    r = assess_liveness([_ff(0, on), _ff(1, off), _ff(2, on), _ff(3, off)], "1010", None, LCFG)
+    assert r.flash_pairs == 2 and r.flash == "pass" and r.flash_gain > 1.5
+
+
+def test_flash_pair_skips_frame_without_face():
+    off = _face_img(70)
+    on = np.clip(off.astype(np.float32) * 1.7, 0, 254).astype(np.uint8)
+    # frame 1 has no face: (0,1) unusable, (1,2) unusable, (2,3) used
+    r = assess_liveness([_ff(0, off), _ff(2, off), _ff(3, on)], "0101", None, LCFG)
+    assert r.flash_pairs == 1 and r.face_mask == "1011" and r.flash_seq == "0101"
+    assert "flash_seq=0101 faces=1011 flash_pairs=1" in r.log_fields()
 
 
 def test_liveness_fail_still_accepts_and_is_not_sent():

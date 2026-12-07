@@ -29,6 +29,7 @@ RETRY_DELAY_MAX = 600.0
 _LEASE_SECONDS = 60.0     # must exceed the HTTP timeout
 _BATCH = 10
 _IDLE_POLL_SECONDS = 1.0
+_ERROR_BODY_CHARS = 300   # start of the web service's error body kept in last_error
 
 Verdict = Literal["delivered", "rejected", "retry"]
 
@@ -57,8 +58,18 @@ def classify_status(code: int) -> Verdict:
     return "retry"
 
 
+def _error_body(exc: urllib.error.HTTPError) -> str:
+    """First part of an error response body on one line ('' if unreadable)."""
+    try:
+        raw = exc.read(_ERROR_BODY_CHARS * 4)
+    except Exception:
+        return ""
+    text = " ".join(raw.decode("utf-8", errors="replace").split())
+    return text[:_ERROR_BODY_CHARS]
+
+
 def http_send(url: str, token: str, payload: Dict[str, Any], timeout: float) -> SendResult:
-    """POST ``payload`` as JSON; never raises."""
+    """POST ``payload`` as JSON; never raises. Error details include the response body."""
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -73,7 +84,9 @@ def http_send(url: str, token: str, payload: Dict[str, Any], timeout: float) -> 
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             code = resp.status
     except urllib.error.HTTPError as exc:
-        code = exc.code
+        body = _error_body(exc)
+        detail = f"HTTP {exc.code}: {body}" if body else f"HTTP {exc.code}"
+        return SendResult(classify_status(exc.code), detail)
     except Exception as exc:  # timeout, DNS, connection refused, TLS ...
         return SendResult("retry", f"{type(exc).__name__}: {exc}")
     return SendResult(classify_status(code), f"HTTP {code}")

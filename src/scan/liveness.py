@@ -82,6 +82,8 @@ class LivenessResult:
     eye_px: Optional[float] = None
     eye_cm: Optional[float] = None
     flash_pairs: int = 0
+    flash_seq: str = ""              # the request's ``flash`` field, e.g. "0101"
+    face_mask: str = ""              # per upload: 1 = a primary face was found, e.g. "1101"
     flash_gain: Optional[float] = None
     flash_glare: Optional[float] = None
 
@@ -91,7 +93,8 @@ class LivenessResult:
             return "-" if v is None else f"{v:.{d}f}"
         return (f"liveness={self.overall} distance={self.distance} flash={self.flash} "
                 f"distance_cm={f(self.distance_cm, 1)} eye_px={f(self.eye_px, 1)} "
-                f"eye_cm={f(self.eye_cm, 2)} flash_pairs={self.flash_pairs} "
+                f"eye_cm={f(self.eye_cm, 2)} flash_seq={self.flash_seq or '-'} "
+                f"faces={self.face_mask or '-'} flash_pairs={self.flash_pairs} "
                 f"flash_gain={f(self.flash_gain, 3)} flash_glare={f(self.flash_glare, 4)}")
 
 
@@ -140,14 +143,23 @@ def flash_pair_scores(off: FaceFrame, on: FaceFrame):
 
 
 def flash_pairs(faces: Sequence[FaceFrame], flash: Optional[str]) -> List[tuple]:
-    """Consecutive uploads i (flash 0) and i+1 (flash 1) where both have a face."""
+    """
+    Non-overlapping consecutive uploads with different flash ("01" or "10") where
+    both have a face, returned as (no-flash, flash). "0101" and "1010" both give 2.
+    """
     if not flash:
         return []
     by_index = {f.index: f for f in faces}
     pairs = []
-    for i in range(len(flash) - 1):
-        if flash[i] == "0" and flash[i + 1] == "1" and i in by_index and i + 1 in by_index:
-            pairs.append((by_index[i], by_index[i + 1]))
+    i = 0
+    while i < len(flash) - 1:
+        a, b = flash[i], flash[i + 1]
+        if a != b and i in by_index and i + 1 in by_index:
+            off, on = (i, i + 1) if a == "0" else (i + 1, i)
+            pairs.append((by_index[off], by_index[on]))
+            i += 2
+        else:
+            i += 1
     return pairs
 
 
@@ -185,5 +197,11 @@ def assess_liveness(
         overall = "pass"
     else:
         overall = "unknown"
-    return LivenessResult(overall, d_verdict, f_verdict, distance_cm, eye_px, eye_cm,
-                          n_pairs, gain, glare)
+    found = {f.index for f in faces}
+    n = len(flash) if flash else (max(found) + 1 if found else 0)
+    mask = "".join("1" if i in found else "0" for i in range(n))
+    return LivenessResult(
+        overall=overall, distance=d_verdict, flash=f_verdict, distance_cm=distance_cm,
+        eye_px=eye_px, eye_cm=eye_cm, flash_pairs=n_pairs, flash_seq=flash or "",
+        face_mask=mask, flash_gain=gain, flash_glare=glare,
+    )
