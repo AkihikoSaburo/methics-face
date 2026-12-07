@@ -108,13 +108,21 @@ Detail: `docs/benchmark-model.md`.
 1. **Deploy `/scans`** (kode + dokumen selesai 7 Des 2026):
    1. Uji SQL `src/db/outbox.py` ke PostgreSQL asli (tabel dibuat otomatis oleh `schema.sql` saat startup).
    2. Di VPS: isi `DEVICE_SECRET` di `/opt/methics-face/.env`, cek jumlah worker uvicorn (anti-replay in-memory), cek nginx `client_max_body_size` ≥ 4×300 KB.
-   3. Serahkan `DEVICE_SECRET` ke tim IoT (jalur pribadi). Isi `FACE_RESULTS_URL`/`FACE_RESULTS_TOKEN` setelah web service siap.
+   3. `DEVICE_SECRET` sudah dibuat user (7 Des 2026), **tidak disimpan di repo/dokumen**; isi di `.env` VPS dan serahkan ke tim IoT lewat jalur pribadi. Isi `FACE_RESULTS_URL`/`FACE_RESULTS_TOKEN` setelah web service siap.
 2. **Optimasi latensi `/scans`** (dicatat user 7 Des 2026, belum dikerjakan; efeknya lebih besar daripada ganti model):
    1. **SCRFD @320** (sekarang @640). Di jarak ≤ 30 cm wajah lebarnya ratusan piksel, jadi input 640 berlebihan; hemat ±58 ms per frame (77 → 19 ms di VPS). **Wajib cek recall di foto asli ESP32** dulu. Mengubah ukuran input = ubah `models_config.json` → perlu persetujuan user.
    2. ~~Jangan embed keempat frame~~ → **selesai 7 Des 2026**: `check_frames()` hanya meng-embed `SCAN_EMBED_FRAMES` (default 2) frame terbaik menurut `frame_rank()` (det_score × ketajaman). `frames_used` = jumlah frame yang di-embed. Dengan 1 frame, cek konsistensi dilewati. Saat kalibrasi: bandingkan skor ke NIM benar antara rata-rata 2 vs 4 frame; kalau selisih < 0,01, tetap 2. Alasan memilih 2: frame burst hampir identik, dan R100×2 (±490 ms) ≈ R50×4 (±520 ms), jadi membuka jalan ke R100.
-3. **Kalibrasi** dengan foto ESP32-CAM asli (sudah diminta ke divisi IoT, 5–10 foto): threshold kualitas, threshold pengenalan, putuskan R50 vs R100. Pertimbangkan cek kecerahan.
-4. **Tes integrasi DB:** `delete_subject` (terutama hapus anggota kembar), `get_subject`, `ping` ke PostgreSQL asli.
-5. Opsional: CFP-FP/AgeDB-30, script efisiensi, model pembanding (MobileFaceNet, AdaFace).
+3. **Liveness** (diputuskan arah 7 Des 2026, kode belum): dokumen untuk IoT `docs/panduan-iot-scan.md` (kontrak firmware lengkap + liveness). Yang perlu dikerjakan di server agar cocok dengan dokumen itu:
+   1. Field baru `distance_cm` (string, boleh `""`) dan `flash` (mis. `0101`, panjang = jumlah foto); `string_to_sign` = `timestamp\ndevice_id\ncaptured_at\ndistance_cm\nflash\nframes_sha256` (sekarang server masih format 4 baris). Update `src/scan/auth.py`, router, tes, `scan-flow.md` Bagian 3–4.
+   2. Pengenalan wajah: prioritaskan frame `flash=0` (register tanpa flash), frame `1` hanya fallback.
+   3. Cek jarak: jarak antar mata dari landmark (px) × `distance_cm` / f → ukuran fisik (±6–7 cm untuk wajah asli; layar HP jauh lebih kecil). f dikalibrasi dari foto penggaris (data set A).
+   4. Cek flash: bandingkan kecerahan area wajah pasangan 0/1 (wajah asli naik jelas + bayangan; layar HP hampir tidak naik + titik silau).
+   5. Tahap 1 **mode catat** (tidak menolak, skor diteruskan ke web service), tahap 2 menolak (`retake` `liveness_failed` atau QR, belum diputuskan) setelah kalibrasi dengan data set B/C dari IoT.
+   - Ultrasonik HC-SR04 ada di **DevKit** (GPIO26/27), kamera di ESP32-CAM → jarak harus diteruskan ke CAM saat capture (ditanyakan ke IoT).
+   - Opsional: model pasif MiniFASNet sebagai sinyal ketiga, hanya kalau terbukti bagus di foto OV3660.
+4. **Kalibrasi** dengan foto ESP32-CAM asli (sudah diminta ke divisi IoT, 5–10 foto): threshold kualitas, threshold pengenalan, putuskan R50 vs R100. Pertimbangkan cek kecerahan.
+5. **Tes integrasi DB:** `delete_subject` (terutama hapus anggota kembar), `get_subject`, `ping` ke PostgreSQL asli.
+6. Opsional: CFP-FP/AgeDB-30, script efisiensi, model pembanding (MobileFaceNet, AdaFace).
 
 ## 5. Belum diputuskan / menunggu tim lain
 

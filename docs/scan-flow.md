@@ -104,6 +104,8 @@ Untuk tahap prototipe, **semua perangkat memakai satu secret yang sama** (`DEVIC
 
 ### Tanda tangan request
 
+> **Diperbarui 7 Des 2026 (target, server belum disesuaikan):** dengan liveness, `string_to_sign` menjadi `timestamp\ndevice_id\ncaptured_at\ndistance_cm\nflash\nframes_sha256`, dan request mendapat field `distance_cm` serta `flash` (mis. `0101`). Detail untuk firmware ada di [`panduan-iot-scan.md`](panduan-iot-scan.md). Format di bawah ini adalah versi yang saat ini diimplementasikan server.
+
 Skemanya sama dengan yang sudah dipakai IoT untuk web service, dengan isi yang disesuaikan.
 
 | Header | Isi |
