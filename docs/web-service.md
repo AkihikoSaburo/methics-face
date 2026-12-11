@@ -99,7 +99,7 @@ curl -X POST https://api.algorithmics.web.id/identify \
 | `nim` | NIM yang dikenali (`match`/`twin`), selain itu `null` |
 | `similarity` | Skor kemiripan terbaik (0–1, makin besar makin mirip). Tetap diisi pada `no_match`, berguna untuk log/kalibrasi |
 | `candidates` | Daftar `{nim, similarity}` untuk `twin` dan `ambiguous`; `[]` untuk status lain |
-| `needs_secondary_verification` | `true` kalau perlu verifikasi tambahan (status `twin`) |
+| `needs_secondary_verification` | Di `/identify`: `true` hanya untuk `twin`. Tetap perlakukan `ambiguous` sebagai perlu verifikasi QR. Di alur `/scans` (`face-results`) nilainya `true` untuk `twin` dan `ambiguous` |
 | `confidence` | Keyakinan detektor bahwa itu wajah (bukan kemiripan) |
 | `model_id` | Model pengenal wajah yang dipakai |
 | `processing_time_ms` | Lama proses di server |
@@ -110,7 +110,7 @@ curl -X POST https://api.algorithmics.web.id/identify \
 |---|---|---|
 | `match` | Wajah dikenali dengan yakin | **Catat absensi** untuk `nim` |
 | `twin` | Wajah cocok dengan mahasiswa yang terdaftar **kembar**. `nim` = skor tertinggi, `candidates` = semua anggota grup kembar | **Jangan langsung catat.** Minta verifikasi tambahan (usulan: QR Code, lihat `konfirmasi.md`) |
-| `ambiguous` | Wajah mirip **2 mahasiswa atau lebih** dengan skor berdekatan. `nim` = `null`, `candidates` = NIM-NIM tersebut | **Jangan catat.** Minta foto ulang atau verifikasi QR (masih didiskusikan, lihat `konfirmasi.md`) |
+| `ambiguous` | Wajah mirip **2 mahasiswa atau lebih** dengan skor berdekatan. `nim` = `null`, `candidates` = NIM-NIM tersebut | **Jangan catat.** Verifikasi QR, sama dengan `twin` (disepakati 5 Des 2026, kontrak di `verifikasi-qr.md`) |
 | `no_match` | Tidak dikenali, atau mahasiswa **belum mendaftar wajah** | Tampilkan "Wajah tidak dikenali" |
 
 Contoh `twin`:
@@ -423,5 +423,6 @@ Mulai 7 Desember 2026, ESP32-CAM **tidak lagi mengirim foto ke web service**. Pe
 5. Balas cepat (< 5 detik). `5xx`/timeout akan dikirim ulang bertahap sampai 24 jam; `4xx` selain `409` dianggap ditolak permanen dan tidak dikirim ulang.
 6. Pakai `captured_at` (waktu foto diambil), bukan waktu terima, untuk menentukan kelas dan keterlambatan; kiriman bisa terlambat kalau web service sempat down.
 7. Sediakan `GET /api/v1/scans/{scan_id}` untuk polling dari IoT (`scan-flow.md` Bagian 6).
+8. Sesi verifikasi QR, `state` polling sesudah QR, dan endpoint verifikasi untuk aplikasi: lihat [`verifikasi-qr.md`](verifikasi-qr.md).
 
 `POST /identify` tetap ada dan tidak berubah (misalnya untuk uji coba atau sumber foto lain).

@@ -130,6 +130,8 @@ Detail: `docs/benchmark-model.md`.
 
 ## 5. Belum diputuskan / menunggu tim lain
 
+- **9 Des 2026:** `/scans` sudah jalan di produksi (kata user). Sisa pekerjaan ada di SE + IoT, terutama `twin`/`ambiguous`. Kontrak usulan ditulis di `docs/verifikasi-qr.md` (sesi verifikasi QR di web service, `state` polling, `POST /api/v1/attendance/qr-verify`, `ambiguous` = layar QR, QR digambar DevKit dari string web service). Menunggu persetujuan tim SE/IoT.
+
 - **Web service:** path + token `POST /api/v1/face-results`; arti `class_id` dan apakah bisa diturunkan dari `device_id` + `captured_at`; format `GET /api/v1/scans/{scan_id}` dan daftar `state`; batas kirim ulang 24 jam / sahnya scan terlambat; format dan masa berlaku QR.
 - **IoT:** siapa yang polling (CAM atau DevKit); contoh foto asli.
 - **Semua:** liveness (anti foto/layar HP) belum ada; apakah diterima untuk expo.

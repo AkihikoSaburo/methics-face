@@ -96,7 +96,9 @@ Contoh balasan:
   "needs_secondary_verification": false
 }
 ```
-Artinya wajah ini mirip dua mahasiswa, dan sistem tidak berani memilih salah satunya.
+Artinya wajah ini mirip dua mahasiswa, dan sistem tidak berani memilih salah satunya. (Contoh ini dari `/identify`. Di alur `/scans`, hasil yang dikirim ke web service memuat `needs_secondary_verification: true` untuk `ambiguous`.)
+
+> Kontrak teknis terbaru (sesi verifikasi, polling IoT, endpoint aplikasi): [`verifikasi-qr.md`](verifikasi-qr.md).
 
 **Langkah 4. Web service membuat "sesi verifikasi"**
 Web service menyimpan data sementara:

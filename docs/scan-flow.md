@@ -307,7 +307,7 @@ Endpoint ini **disediakan oleh web service**; bagian ini hanya usulan agar IoT d
 
 Saran polling: tiap **1 dtk**, maksimal **20 dtk**. Bila masih `pending`, tampilkan "Hasil belum tersedia" lalu kembali ke preview. Absensi **tetap bisa tercatat** belakangan, karena methics-face terus mengirim ulang.
 
-Setelah QR dipindai di HP, layar perlu tahu hasil akhirnya. Usulan: IoT melanjutkan polling scan yang sama sampai `state` berubah dari `perlu_qr` menjadi `hadir` atau kedaluwarsa.
+Setelah QR dipindai di HP, layar perlu tahu hasil akhirnya. Usulan: IoT melanjutkan polling scan yang sama sampai `state` berubah dari `perlu_qr` menjadi `hadir` atau kedaluwarsa. Kontrak lengkap (sesi verifikasi, daftar `state`, endpoint aplikasi, tampilan IoT): [`verifikasi-qr.md`](verifikasi-qr.md).
 
 ---
 
